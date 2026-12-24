@@ -1,0 +1,31 @@
+Module: http-shared-internals
+Synopsis: Condition classes
+
+
+// The superclass of all errors signalled by the HTTP libraries.
+define open class <http-error> (<simple-error>)
+end class;
+
+// A message received from the peer is invalid or exceeds a limit. There is no way to know
+// where the next message starts, so the connection must be closed.
+define sealed class <http-parse-error> (<http-error>)
+  // The status code with which a server should respond. Not meaningful in a client.
+  constant slot %status :: <integer> = 400,
+    init-keyword: status:;
+end class;
+
+define function http-parse-error-status
+    (err :: <http-parse-error>) => (status :: <integer>)
+  err.%status
+end function;
+
+// Messages must not include data from the peer, since they are likely to be logged or sent
+// in a response.
+define function parse-error
+    (status :: <integer>, format-string :: <string>, #rest format-arguments)
+ => (will-never-return :: <bottom>)
+  error(make(<http-parse-error>,
+             status: status,
+             format-string: format-string,
+             format-arguments: format-arguments))
+end function;

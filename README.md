@@ -1,7 +1,7 @@
 # http
 
-An HTTP client and server for [Open Dylan](https://opendylan.org). This is only a skeleton so
-far. See [complete-plan.md](complete-plan.md).
+An HTTP client and server for [Open Dylan](https://opendylan.org). Only the parser is
+implemented so far. See [complete-plan.md](complete-plan.md).
 
 | Directory | Library       | Purpose                                        |
 |-----------|---------------|------------------------------------------------|
