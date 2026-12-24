@@ -1,0 +1,90 @@
+name: build-and-test
+
+on:
+  push:
+    # all branches
+    paths-ignore:
+      - '**.md'
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+
+  # This enables the Run Workflow button on the Actions tab.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      # Show the results for every platform even if one fails.
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, macos-latest ]
+
+    defaults:
+      run:
+        working-directory: http
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: http
+
+      # The sockets library isn't in the package catalog. See tools/update.sh.
+      - uses: actions/checkout@v4
+        with:
+          repository: cgay/sockets
+          ref: dev
+          path: sockets
+
+      - name: Install Open Dylan
+        uses: dylan-lang/install-opendylan@v3
+
+      - name: Install dependencies
+        run: tools/update.sh
+
+      - name: Build everything
+        run: deft build --all
+
+      - name: Build test runner
+        run: deft build testworks-run
+
+      - name: Run test suites
+        run: tools/run-tests.sh
+
+  docs:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: http
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: http
+
+      - uses: actions/checkout@v4
+        with:
+          repository: cgay/sockets
+          ref: dev
+          path: sockets
+
+      - name: Install Open Dylan
+        uses: dylan-lang/install-opendylan@v3
+
+      # This installs the Dylan extension for Sphinx.
+      - name: Install dependencies
+        run: tools/update.sh
+
+      - name: Install Sphinx
+        run: pip install sphinx furo
+
+      - name: Build documentation
+        run: make -C doc html SPHINXOPTS="-W --keep-going"

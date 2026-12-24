@@ -1,0 +1,9 @@
+*~
+
+# Created by deft and tools/update.sh
+_build/
+_packages/
+registry/
+
+# Sphinx output
+doc/build/
