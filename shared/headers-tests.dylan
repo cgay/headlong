@@ -34,8 +34,10 @@ define test test-header-fields-access ()
   assert-equal("value", header-field-value(fields, 1));
   assert-equal("empty", header-field-name(fields, 2));
   assert-equal("", header-field-value(fields, 2));
-  assert-signals(<error>, header-field-name(fields, 3));
-  assert-signals(<error>, header-field-value(fields, -1));
+  assert-signals(<error>, header-field-name(fields, 3),
+                 "index past the last field signals an error");
+  assert-signals(<error>, header-field-value(fields, -1),
+                 "negative index signals an error");
   assert-true(parse-fields().empty?);
 end test;
 

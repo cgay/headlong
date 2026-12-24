@@ -26,7 +26,8 @@ define test test-request-framing ()
   assert-equal(12, request-framing("1.1", "Content-Length: 12"));
   assert-equal(12, request-framing("1.0", "Content-Length: 12"));
   assert-equal(1000, request-framing("1.1", "Content-Length: 1000"));
-  assert-equal(413, request-framing("1.1", "Content-Length: 1001"));
+  assert-equal(413, request-framing("1.1", "Content-Length: 1001"),
+               "content-length limit exceeded gives 413 error");
   assert-equal(#"chunked", request-framing("1.1", "Transfer-Encoding: chunked"));
   assert-equal(#"chunked", request-framing("1.1", "transfer-encoding: CHUNKED"));
   assert-equal(#"chunked", request-framing("1.1", "Transfer-Encoding: , chunked ,"));
@@ -38,19 +39,26 @@ define test test-content-length-smuggling ()
     assert-equal(400, request-framing("1.1", concatenate("Content-Length: ", value)),
                  "Content-Length: %s", value);
   end;
-  assert-equal(400, request-framing("1.1", "Content-Length: 5", "Content-Length: 6"));
-  assert-equal(400, request-framing("1.1", "Content-Length: 5", "A: b", "content-length: 05x"));
+  assert-equal(400, request-framing("1.1", "Content-Length: 5", "Content-Length: 6"),
+               "conflicting content-length values give 400 error");
+  assert-equal(400, request-framing("1.1", "Content-Length: 5", "A: b", "content-length: 05x"),
+               "invalid second content-length gives 400 error");
   assert-equal(5, request-framing("1.1", "Content-Length: 5", "Content-Length: 5"));
   assert-equal(5, request-framing("1.1", "Content-Length: 5, 5"));
   // 2^64 + 5
-  assert-equal(413, request-framing("1.1", "Content-Length: 18446744073709551621"));
+  assert-equal(413, request-framing("1.1", "Content-Length: 18446744073709551621"),
+               "content-length that would overflow gives 413 error");
 end test;
 
 define test test-transfer-encoding-smuggling ()
-  assert-equal(400, request-framing("1.1", "Transfer-Encoding: chunked", "Content-Length: 5"));
-  assert-equal(400, request-framing("1.1", "Content-Length: 5", "Transfer-Encoding: chunked"));
-  assert-equal(400, request-framing("1.1", "Content-Length: 5", "Transfer-Encoding: x"));
-  assert-equal(400, request-framing("1.0", "Transfer-Encoding: chunked"));
+  assert-equal(400, request-framing("1.1", "Transfer-Encoding: chunked", "Content-Length: 5"),
+               "transfer-encoding followed by content-length gives 400 error");
+  assert-equal(400, request-framing("1.1", "Content-Length: 5", "Transfer-Encoding: chunked"),
+               "content-length followed by transfer-encoding gives 400 error");
+  assert-equal(400, request-framing("1.1", "Content-Length: 5", "Transfer-Encoding: x"),
+               "content-length with unknown transfer-encoding gives 400 error");
+  assert-equal(400, request-framing("1.0", "Transfer-Encoding: chunked"),
+               "transfer-encoding in HTTP/1.0 request gives 400 error");
   for (value in #("", ",", "xchunked", "chunkedx", "\"chunked\"", "identity", "gzip",
                   "chunked, chunked", "chunked, gzip", "chunked, identity", "chunked;a=b",
                   "chunked gzip", "\<0b>chunked"))
@@ -58,12 +66,17 @@ define test test-transfer-encoding-smuggling ()
                  "Transfer-Encoding: %s", value);
   end;
   assert-equal(400, request-framing("1.1", "Transfer-Encoding: chunked",
-                                    "Transfer-Encoding: identity"));
-  assert-equal(400, request-framing("1.1", "Transfer-Encoding : chunked"));
-  assert-equal(400, request-framing("1.1", "Transfer-Encoding:", " chunked"));
-  assert-equal(501, request-framing("1.1", "Transfer-Encoding: gzip, chunked"));
+                                    "Transfer-Encoding: identity"),
+               "transfer coding after chunked in a second field gives 400 error");
+  assert-equal(400, request-framing("1.1", "Transfer-Encoding : chunked"),
+               "space before colon in transfer-encoding gives 400 error");
+  assert-equal(400, request-framing("1.1", "Transfer-Encoding:", " chunked"),
+               "transfer-encoding on a continuation line gives 400 error");
+  assert-equal(501, request-framing("1.1", "Transfer-Encoding: gzip, chunked"),
+               "unsupported transfer coding gives 501 error");
   assert-equal(501, request-framing("1.1", "Transfer-Encoding: gzip",
-                                    "Transfer-Encoding: chunked"));
+                                    "Transfer-Encoding: chunked"),
+               "unsupported transfer coding in a separate field gives 501 error");
 end test;
 
 define function response-framing
@@ -86,8 +99,10 @@ define test test-response-framing ()
   assert-equal(5, response-framing("POST", 404, "Content-Length: 5"));
   assert-equal(#"chunked", response-framing("GET", 200, "Transfer-Encoding: chunked"));
   assert-equal(400, response-framing("GET", 200, "Transfer-Encoding: chunked",
-                                     "Content-Length: 5"));
-  assert-equal(400, response-framing("GET", 200, "Content-Length: 5", "Content-Length: 6"));
+                                     "Content-Length: 5"),
+               "response with transfer-encoding and content-length gives 400 error");
+  assert-equal(400, response-framing("GET", 200, "Content-Length: 5", "Content-Length: 6"),
+               "response with conflicting content-length values gives 400 error");
   // These never have a body, whatever the fields say.
   assert-equal(#"none", response-framing("HEAD", 200, "Content-Length: 5"));
   assert-equal(#"none", response-framing("HEAD", 200, "Transfer-Encoding: chunked"));

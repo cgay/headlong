@@ -137,12 +137,17 @@ define test test-target-forms ()
   assert-equal(#"origin", form("GET", "/"));
   assert-equal(#"origin", form("OPTIONS", "/*"));
   assert-equal(#"asterisk", form("OPTIONS", "*"));
-  assert-equal(400, form("GET", "*"));
-  assert-equal(400, form("OPTIONS", "**"));
+  assert-equal(400, form("GET", "*"),
+               "asterisk target without OPTIONS gives 400 error");
+  assert-equal(400, form("OPTIONS", "**"),
+               "target starting with an asterisk gives 400 error");
   assert-equal(#"absolute", form("GET", "http://example.com/"));
-  assert-equal(400, form("GET", "example.com/"));
-  assert-equal(400, form("GET", "://example.com/"));
-  assert-equal(400, form("GET", "?q=1"));
+  assert-equal(400, form("GET", "example.com/"),
+               "absolute target without a scheme gives 400 error");
+  assert-equal(400, form("GET", "://example.com/"),
+               "absolute target with an empty scheme gives 400 error");
+  assert-equal(400, form("GET", "?q=1"),
+               "target with only a query gives 400 error");
   assert-equal(#"authority", form("CONNECT", "example.com:443"));
   assert-equal(#"authority", form("CONNECT", "[::1]:443"));
   for (target in #("example.com", "example.com:", ":443", "/", "*", "http://example.com:443",
@@ -256,9 +261,11 @@ define test test-head-limits ()
   verify(expected, field-count: 2);
   verify(431, field-count: 1);
   // Empty lines and continuation lines count too.
-  assert-equal(414, parse-in-steps(<request-head>, "\r\n\r\n\r\n\r\n", #(8), head-bytes: 8));
+  assert-equal(414, parse-in-steps(<request-head>, "\r\n\r\n\r\n\r\n", #(8), head-bytes: 8),
+               "empty lines exceeding head-bytes limit give 414 error");
   assert-equal(431, parse-in-steps(<response-head>, "HTTP/1.1 200 \r\nA: b\r\n cdef\r\n\r\n",
-                                   #(30), field-bytes: 9));
+                                   #(30), field-bytes: 9),
+               "continuation line exceeding field-bytes limit gives 431 error");
 end test;
 
 // Change random bytes of valid messages. Whatever the result, it must be the same no matter
