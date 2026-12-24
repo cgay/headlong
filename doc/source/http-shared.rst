@@ -39,7 +39,7 @@ Message heads
 
    The start line and header fields of a message.
 
-   :superclasses: ``<object>``
+   :superclasses: :drm:`<object>`
 
    :keyword limits: An instance of :class:`<http-limits>`. The default has the default value for
      every limit.
@@ -73,10 +73,10 @@ Message heads
    :parameter data: An instance of ``<byte-vector>``.
    :parameter bpos: The index in ``data`` of the start of the message.
    :parameter epos: The index in ``data`` of the end of the data received so far.
-   :value next: The index of the first byte after the head, or ``#f`` if the head is not
+   :value next: The index of the first byte after the head, or :drm:`#f` if the head is not
      complete.
 
-   If the result is ``#f``, call this again with the same ``head`` after receiving more data.
+   If the result is :drm:`#f`, call this again with the same ``head`` after receiving more data.
    ``bpos`` must be the start of the same message, but the data may have been moved.
 
    Signals :class:`<http-parse-error>` if the head is invalid or exceeds a limit. For a request
@@ -110,7 +110,7 @@ Message heads
 
    :signature: request-head-method *head* => *method*
    :parameter head: An instance of :class:`<request-head>`.
-   :value method: An instance of ``<byte-string>``, such as ``"GET"``. It must not be modified.
+   :value method: An instance of :drm:`<byte-string>`, such as ``"GET"``. It must not be modified.
 
 .. function:: request-head-target
 
@@ -118,7 +118,7 @@ Message heads
 
    :signature: request-head-target *head* => *target*
    :parameter head: An instance of :class:`<request-head>`.
-   :value target: A new ``<byte-string>``.
+   :value target: A new :drm:`<byte-string>`.
 
 .. function:: request-head-target-form
 
@@ -146,7 +146,7 @@ Message heads
 
    :signature: response-head-reason *head* => *reason*
    :parameter head: An instance of :class:`<response-head>`.
-   :value reason: A new ``<byte-string>``. It is often empty.
+   :value reason: A new :drm:`<byte-string>`. It is often empty.
 
 Header fields
 -------------
@@ -156,10 +156,10 @@ Header fields
 
    The fields of a header or trailer section, in the order received.
 
-   :superclasses: ``<object>``
+   :superclasses: :drm:`<object>`
 
-   ``size`` returns the number of fields, and ``empty?`` whether there are none. Each line is a
-   separate field, even if another has the same name. Strings are made only when one of the
+   :drm:`size` returns the number of fields, and :drm:`empty?` whether there are none. Each line
+   is a separate field, even if another has the same name. Strings are made only when one of the
    functions below is called.
 
 .. function:: header-value
@@ -168,10 +168,10 @@ Header fields
 
    :signature: header-value *fields* *name* => *value*
    :parameter fields: An instance of :class:`<header-fields>`.
-   :parameter name: A ``<byte-string>``. Case is ignored.
-   :value value: A ``<byte-string>``, or ``#f`` if there is no such field. If there is more than
-     one, their values are joined with ``", "``, which has the same meaning for any field that
-     is allowed to be repeated, except ``Set-Cookie``. Use :func:`header-values` for that.
+   :parameter name: A :drm:`<byte-string>`. Case is ignored.
+   :value value: A :drm:`<byte-string>`, or :drm:`#f` if there is no such field. If there is more
+     than one, their values are joined with ``", "``, which has the same meaning for any field
+     that is allowed to be repeated, except ``Set-Cookie``. Use :func:`header-values` for that.
 
 .. function:: header-values
 
@@ -179,8 +179,8 @@ Header fields
 
    :signature: header-values *fields* *name* => *values*
    :parameter fields: An instance of :class:`<header-fields>`.
-   :parameter name: A ``<byte-string>``. Case is ignored.
-   :value values: A ``<sequence>`` of strings, one for each field. Lists within a value are not
+   :parameter name: A :drm:`<byte-string>`. Case is ignored.
+   :value values: A :drm:`<sequence>` of strings, one for each field. Lists within a value are not
      separated.
 
 .. function:: find-header-field
@@ -189,9 +189,9 @@ Header fields
 
    :signature: find-header-field *fields* *name* #key *start* => *index*
    :parameter fields: An instance of :class:`<header-fields>`.
-   :parameter name: A ``<byte-string>``. Case is ignored.
+   :parameter name: A :drm:`<byte-string>`. Case is ignored.
    :parameter #key start: The index at which to start looking. The default is 0.
-   :value index: An integer, or ``#f`` if there is no such field.
+   :value index: An integer, or :drm:`#f` if there is no such field.
 
 .. function:: header-field-name
 
@@ -200,7 +200,7 @@ Header fields
    :signature: header-field-name *fields* *index* => *name*
    :parameter fields: An instance of :class:`<header-fields>`.
    :parameter index: An integer from 0 up to but not including the number of fields.
-   :value name: A new ``<byte-string>``.
+   :value name: A new :drm:`<byte-string>`.
 
 .. function:: header-field-value
 
@@ -209,7 +209,7 @@ Header fields
    :signature: header-field-value *fields* *index* => *value*
    :parameter fields: An instance of :class:`<header-fields>`.
    :parameter index: An integer from 0 up to but not including the number of fields.
-   :value value: A new ``<byte-string>``.
+   :value value: A new :drm:`<byte-string>`.
 
 Message bodies
 --------------
@@ -222,7 +222,7 @@ Message bodies
    :parameter head: An instance of :class:`<request-head>`.
    :value framing: ``#"none"`` if there is no body, ``#"length"`` if its length is known, or
      ``#"chunked"`` if it must be decoded with a :class:`<chunked-decoder>`.
-   :value content-length: The length in bytes if ``framing`` is ``#"length"``, otherwise ``#f``.
+   :value content-length: The length in bytes if ``framing`` is ``#"length"``, otherwise :drm:`#f`.
 
 .. function:: response-body-framing
 
@@ -234,7 +234,7 @@ Message bodies
      the response to a ``HEAD`` request never has a body.
    :value framing: One of the values that :func:`request-body-framing` returns, or
      ``#"until-close"`` if the body ends when the connection is closed.
-   :value content-length: The length in bytes if ``framing`` is ``#"length"``, otherwise ``#f``.
+   :value content-length: The length in bytes if ``framing`` is ``#"length"``, otherwise :drm:`#f`.
 
    Signals :class:`<http-parse-error>` if the fields don't make it clear where the body ends.
 
@@ -243,7 +243,7 @@ Message bodies
 
    The state of decoding one body that has the ``chunked`` transfer coding.
 
-   :superclasses: ``<object>``
+   :superclasses: :drm:`<object>`
 
    :keyword limits: An instance of :class:`<http-limits>`. The default has the default value for
      every limit.
@@ -274,7 +274,7 @@ Message bodies
 
    :signature: chunked-decoder-finished? *decoder* => *finished?*
    :parameter decoder: An instance of :class:`<chunked-decoder>`.
-   :value finished?: An instance of ``<boolean>``.
+   :value finished?: An instance of :drm:`<boolean>`.
 
 .. function:: chunked-decoder-trailers
 
@@ -297,7 +297,7 @@ Limits
    Limits on the size of the messages that will be accepted. Exceeding one signals
    :class:`<http-parse-error>`. Instances can't be changed, and may be shared by threads.
 
-   :superclasses: ``<object>``
+   :superclasses: :drm:`<object>`
 
    :keyword head-bytes: The size of the start line and header fields together, and separately, of
      the trailer section. The default is 65536, which is also the most that a socket's input
@@ -309,7 +309,7 @@ Limits
      default is 100.
    :keyword chunk-extension-bytes: The total length of the chunk extensions in one body. They are
      ignored. The default is 16384.
-   :keyword body-bytes: The length of a body, after decoding any chunks. The default is ``#f``,
+   :keyword body-bytes: The length of a body, after decoding any chunks. The default is :drm:`#f`,
      which means there is no limit.
 
 Errors
@@ -320,7 +320,7 @@ Errors
 
    The superclass of errors signalled by the HTTP libraries.
 
-   :superclasses: ``<simple-error>``
+   :superclasses: :drm:`<simple-error>`
 
 .. class:: <http-parse-error>
    :sealed:
