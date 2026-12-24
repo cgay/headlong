@@ -264,3 +264,25 @@ define function header-value
     end
   end
 end function;
+
+// Whether any field with the given name, whose value is a comma-separated list, has `token` as
+// one of the elements. Case is ignored.
+define function header-has-token?
+    (fields :: <header-fields>, name :: <byte-string>, token :: <byte-string>)
+ => (found? :: <boolean>)
+  let data = fields.%data;
+  let found? = #f;
+  iterate loop (index = find-header-field(fields, name))
+    if (index & ~found?)
+      let (bpos, epos) = field-value-bounds(fields, index);
+      do-list-elements(method (bpos :: <integer>, epos :: <integer>)
+                         if (bytes-equal-ic?(data, bpos, epos, token))
+                           found? := #t;
+                         end;
+                       end,
+                       data, bpos, epos);
+      loop(find-header-field(fields, name, start: index + 1));
+    end;
+  end;
+  found?
+end function;

@@ -54,6 +54,18 @@ define test test-header-lookup ()
   assert-false(find-header-field(fields, "Accept", start: 3));
 end test;
 
+define test test-header-has-token ()
+  let fields = parse-fields("Connection: close , Upgrade", "A: closed", "connection: X", "B:");
+  for (token in #("close", "CLOSE", "upgrade", "x"))
+    assert-true(header-has-token?(fields, "Connection", token), token);
+  end;
+  assert-false(header-has-token?(fields, "Connection", "clos"));
+  assert-false(header-has-token?(fields, "Connection", "close , Upgrade"));
+  assert-false(header-has-token?(fields, "A", "close"));
+  assert-false(header-has-token?(fields, "B", "close"));
+  assert-false(header-has-token?(fields, "C", "close"));
+end test;
+
 // The storage has to grow for this many.
 define test test-many-header-fields ()
   let names = map(method (i) format-to-string("X-Field-%d", i) end, range(below: 100));

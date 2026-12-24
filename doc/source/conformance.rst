@@ -2,7 +2,13 @@ Conformance
 ===========
 
 Requirements of the HTTP specifications, and the tests that cover them. So far this has only
-those that apply to parsing HTTP/1.1 messages. The tests are in ``http-shared-test-suite``.
+those that apply to parsing HTTP/1.1 messages and to the parts of the server that are
+implemented.
+
+Parsing
+-------
+
+The tests are in ``http-shared-test-suite``.
 
 .. list-table::
    :header-rows: 1
@@ -75,6 +81,68 @@ those that apply to parsing HTTP/1.1 messages. The tests are in ``http-shared-te
        it. They are always kept separate.
      - ``test-chunked-trailers``
 
+Server
+------
+
+The tests are in ``http-server-test-suite``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 14 56 30
+
+   * - Section
+     - Requirement
+     - Test
+   * - RFC 9110, 5.5
+     - CR, LF and NUL must not be sent in a field value. Setting a response header field to a value
+       that has any control character except tab is an error.
+     - ``test-invalid-response-head``
+   * - RFC 9110, 6.6.1
+     - A server with a clock must send ``Date`` in all 2xx, 3xx and 4xx responses.
+     - ``test-simple-response``, ``test-http-date``
+   * - RFC 9110, 8.6
+     - A 204 response must not have a ``Content-Length``. Nor does a 304 response, for which it
+       would have to be that of the response to a ``GET`` request.
+     - ``test-status-without-body``
+   * - RFC 9110, 9.3.2
+     - The response to ``HEAD`` must not have a body, and should have the same fields as for
+       ``GET``.
+     - ``test-head-request``
+   * - RFC 9110, 10.1.1
+     - ``Expect: 100-continue`` is answered when the handler starts to read the body, and must be
+       ignored in an HTTP/1.0 request.
+     - ``test-expect-continue``
+   * - RFC 9110, 15.3.6
+     - A 205 response must not have a body.
+     - ``test-status-without-body``
+   * - RFC 9110, 15.5.6
+     - A 405 response must have an ``Allow`` field.
+     - ``test-routes``
+   * - RFC 9112, 3.2.2
+     - A server must accept a target that is a complete URI.
+     - ``test-request-accessors``
+   * - RFC 9112, 6.1
+     - ``Transfer-Encoding`` must not be sent to an HTTP/1.0 client, or in a 204 response.
+     - ``test-response-to-old-client``, ``test-status-without-body``
+   * - RFC 9112, 8
+     - A request with an incomplete body must not be treated as complete.
+     - ``test-incomplete-body``
+   * - RFC 9112, 9.3
+     - A connection persists unless either side sends ``Connection: close``, or the request is
+       HTTP/1.0 and doesn't have ``Connection: keep-alive``.
+     - ``test-keep-alive``
+   * - RFC 9112, 9.3
+     - To keep a connection open, a server must read the whole request body or close the connection
+       after its response.
+     - ``test-unread-body``
+   * - RFC 9112, 9.3.2
+     - Responses to pipelined requests must be sent in the order of the requests.
+     - ``test-pipelining``
+   * - RFC 9112, 9.6
+     - After sending ``Connection: close`` a server must close the connection, and should do so in
+       stages so that the client can read the last response.
+     - ``test-keep-alive``, ``test-invalid-request``, ``test-unread-body``
+
 Deliberate exceptions
 ---------------------
 
@@ -90,3 +158,6 @@ These are accepted or rejected contrary to what the specifications say or recomm
   servers do.
 * The characters ``"<>\^`{|}`` are accepted in a request target, because browsers send them.
 * In an absolute-form target only the scheme is checked so far.
+* Request paths are compared with routes exactly as they were received, without decoding
+  ``%`` escapes. This will change when routes can have variables.
+* ``OPTIONS *`` gets a 404 response.

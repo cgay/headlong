@@ -183,6 +183,18 @@ Header fields
    :value values: A :drm:`<sequence>` of strings, one for each field. Lists within a value are not
      separated.
 
+.. function:: header-has-token?
+
+   Returns whether a field whose value is a comma-separated list, such as ``Connection``, has a
+   given element.
+
+   :signature: header-has-token? *fields* *name* *token* => *found?*
+   :parameter fields: An instance of :class:`<header-fields>`.
+   :parameter name: A :drm:`<byte-string>`. Case is ignored. If there is more than one field with
+     this name they are treated as one list.
+   :parameter token: A :drm:`<byte-string>`. Case is ignored.
+   :value found?: A :drm:`<boolean>`.
+
 .. function:: find-header-field
 
    Returns the index of the first field with a given name.
@@ -267,6 +279,21 @@ Message bodies
    ``epos``, followed by the new data.
 
    Signals :class:`<http-parse-error>` if the encoding is invalid or exceeds a limit.
+
+.. generic-function:: read-body-bytes
+   :open:
+
+   Returns the next piece of the body of a message that is being received, waiting for it if
+   necessary.
+
+   :signature: read-body-bytes *message* => *data* *bpos* *epos*
+   :parameter message: The message. The server library has a method for :class:`<request>`.
+   :value data: An instance of ``<byte-vector>``. It must not be modified.
+   :value bpos: The index in ``data`` of the start of the piece.
+   :value epos: The index in ``data`` of the end of the piece. It is the same as ``bpos`` only at
+     the end of the body.
+
+   Nothing is copied, so the piece is valid only until the next call with the same message.
 
 .. function:: chunked-decoder-finished?
 
@@ -504,6 +531,15 @@ integer from 100 to 999 can be received in a response.
    * - ``$status-network-authentication-required``
      - 511
      - Network Authentication Required
+
+.. function:: status-reason
+
+   Returns the reason phrase for a status code.
+
+   :signature: status-reason *status* => *reason*
+   :parameter status: An :drm:`<integer>`.
+   :value reason: A :drm:`<byte-string>`, such as ``"Not Found"``, or :drm:`#f` if the status code
+     isn't in the table above.
 
 Errors
 ------

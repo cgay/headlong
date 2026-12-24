@@ -321,3 +321,14 @@ define function decode-trailers
     bpos
   end
 end function;
+
+
+// --------------------------------------------------------------------------------
+// Reading
+
+// Return the bounds of the next piece of the body of a message that is being received, waiting
+// for it if necessary. The range is empty only at the end of the body. It is valid only until
+// the next call. The client and server each have a method for their own class of message.
+define open generic read-body-bytes
+    (message :: <object>)
+ => (data :: <byte-vector>, bpos :: <integer>, epos :: <integer>);

@@ -1,7 +1,7 @@
 # headlong
 
-An HTTP client and server for [Dylan](https://opendylan.org). Only the parser is
-implemented so far. See [complete-plan.md](complete-plan.md).
+An HTTP client and server for [Dylan](https://opendylan.org). The parser and a minimal server
+are implemented so far. See [complete-plan.md](complete-plan.md).
 
 | Directory | Library       | Purpose                                        |
 |-----------|---------------|------------------------------------------------|
@@ -29,4 +29,14 @@ To build the documentation, which needs Sphinx and the `furo` theme:
 
 ```shell
 make -C doc html
+```
+
+## Benchmarks
+
+`benchmarks/run.py` measures the server, and needs Python 3 and a C compiler. Results are in
+[benchmarks/results](benchmarks/results).
+
+```shell
+deft build http-benchmark-server
+benchmarks/run.py
 ```

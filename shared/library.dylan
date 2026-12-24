@@ -82,6 +82,7 @@ define module http-shared
     $status-insufficient-storage,
     $status-loop-detected,
     $status-network-authentication-required,
+    status-reason,
 
     // Limits
     <http-limits>,
@@ -104,6 +105,7 @@ define module http-shared
     find-header-field,
     header-field-name,
     header-field-value,
+    header-has-token?,
     header-value,
     header-values,
 
@@ -113,7 +115,8 @@ define module http-shared
     <chunked-decoder>,
       chunked-decoder-finished?,
       chunked-decoder-trailers,
-    decode-chunked;
+    decode-chunked,
+    read-body-bytes;
 end module;
 
 // The implementation. Names exported from here are only for use by the test suite.

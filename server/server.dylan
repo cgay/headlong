@@ -1,0 +1,301 @@
+Module: http-server-internals
+Synopsis: Starting and stopping a server, and accepting connections
+
+
+define constant <server-state> = one-of(#"new", #"running", #"stopping", #"stopped");
+
+define sealed class <http-server> (<object>)
+  // Strings, as given by the user.
+  constant slot %listeners :: <sequence>,
+    required-init-keyword: listeners:;
+  constant slot %limits :: <http-limits> = make(<http-limits>),
+    init-keyword: limits:;
+  constant slot %maximum-connections :: <integer> = 1000,
+    init-keyword: maximum-connections:;
+
+  // Timeouts, in seconds. #f means wait forever.
+  constant slot %idle-timeout :: <timeout> = 60,
+    init-keyword: idle-timeout:;
+  constant slot %head-timeout :: <timeout> = 30,
+    init-keyword: head-timeout:;
+  constant slot %body-timeout :: <timeout> = 30,
+    init-keyword: body-timeout:;
+  constant slot %response-timeout :: <timeout> = 30,
+    init-keyword: response-timeout:;
+
+  constant slot %routes :: <string-table> = make(<string-table>);
+  constant slot %workers :: <worker-pool> = make(<worker-pool>);
+
+  // The lock is for the slots below. It's used when a connection is opened or closed, but
+  // never for each request.
+  constant slot %lock :: <simple-lock> = make(<simple-lock>);
+  slot %changed :: <notification>; // %state changed or a connection was closed
+  slot %state :: <server-state> = #"new";
+  slot %sockets :: <sequence> = #();
+  slot %acceptors :: <sequence> = #(); // Threads
+  // Maps socket descriptors to open connections.
+  constant slot %connections :: <table> = make(<table>);
+  // Set at the same time as %state, but may be read without the lock.
+  slot %stopping? :: <boolean> = #f;
+end class;
+
+define method initialize (server :: <http-server>, #key) => ()
+  next-method();
+  server.%changed := make(<notification>, lock: server.%lock);
+  if (server.%maximum-connections < 1)
+    server-error("maximum-connections: must be at least 1");
+  end;
+  for (timeout in list(server.%idle-timeout, server.%head-timeout, server.%body-timeout,
+                       server.%response-timeout))
+    if (timeout & timeout <= 0)
+      server-error("invalid timeout %=; it must be #f or a positive number of seconds",
+                   timeout);
+    end;
+  end;
+  // Find mistakes now, rather than when the server is started.
+  do(parse-listener, server.%listeners);
+end method;
+
+// Parse "host:port". An IPv6 address must be in brackets, as in a URI.
+define function parse-listener
+    (listener :: <string>) => (host :: <string>, port :: <integer>)
+  local method invalid ()
+          server-error("invalid listener %=; it must be a host and port, such as"
+                         " \"127.0.0.1:8080\" or \"[::1]:8080\"", listener);
+        end;
+  let colon = find-last(listener, ':') | invalid();
+  let port-string = copy-sequence(listener, start: colon + 1);
+  if (empty?(port-string) | port-string.size > 5 | ~every?(decimal-digit?, port-string))
+    invalid();
+  end;
+  let port = string-to-integer(port-string);
+  let host = copy-sequence(listener, end: colon);
+  let bracketed? = host.size > 2 & host[0] == '[' & host[host.size - 1] == ']';
+  if (port > 65535 | empty?(host) | (~bracketed? & any?(rcurry(member?, ":[]"), host)))
+    invalid();
+  end;
+  values(if (bracketed?) copy-sequence(host, start: 1, end: host.size - 1) else host end,
+         port)
+end function;
+
+define function find-last
+    (string :: <string>, char :: <character>) => (index :: false-or(<integer>))
+  iterate loop (i :: <integer> = string.size - 1)
+    if (i >= 0)
+      if (string[i] == char) i else loop(i - 1) end
+    end
+  end
+end function;
+
+// Return the port of each listener, in order. This is how to find out which one was chosen for
+// a listener whose port is 0.
+define function http-server-ports (server :: <http-server>) => (ports :: <sequence>)
+  map(socket-port, server.%sockets)
+end function;
+
+
+// --------------------------------------------------------------------------------
+// Starting and stopping
+
+// Start accepting connections, in other threads. When this returns all the listeners are
+// ready. If any of them can't be used, signals an error and the server isn't started.
+define function start-server (server :: <http-server>) => ()
+  with-lock (server.%lock)
+    if (server.%state ~== #"new")
+      server-error("the server has already been started");
+    end;
+    server.%sockets := open-listeners(server);
+    server.%state := #"running";
+    server.%acceptors
+      := map-as(<list>,
+                method (sock)
+                  make(<thread>,
+                       name: "HTTP acceptor",
+                       function: curry(accept-connections, server, sock))
+                end,
+                server.%sockets);
+  end;
+end function;
+
+define function open-listeners (server :: <http-server>) => (sockets :: <sequence>)
+  let sockets = make(<stretchy-vector>);
+  let done? = #f;
+  block ()
+    for (listener in server.%listeners)
+      let (host, port) = parse-listener(listener);
+      add!(sockets, make(<tcp-server-socket>, address: host, port: port));
+    end;
+    done? := #t;
+    sockets
+  cleanup
+    if (~done?)
+      do(close-quietly, sockets);
+    end;
+  end
+end function;
+
+define function close-quietly (sock :: <socket>) => ()
+  block ()
+    close(sock);
+  exception (<socket-error>)
+    #f
+  end;
+end function;
+
+// Stop accepting connections, and wait up to `timeout` seconds for requests that are being
+// handled to finish. Then close any connections that are still open. A handler must not call
+// this, because it would wait for itself. A stopped server can't be started again.
+define function stop-server (server :: <http-server>, #key timeout :: <real> = 10) => ()
+  let deadline = monotonic-milliseconds() + ceiling(timeout * 1000);
+  let stop? = #f;
+  with-lock (server.%lock)
+    if (server.%state == #"running")
+      stop? := #t;
+      server.%state := #"stopping";
+      server.%stopping? := #t;
+      release-all(server.%changed);
+    end;
+  end;
+  if (stop?)
+    do(join-thread, server.%acceptors);
+    do(close-quietly, server.%sockets);
+    if (~close-connections(server, deadline, #f))
+      // The threads will get errors, and need a moment to handle them.
+      close-connections(server, monotonic-milliseconds() + 1000, #t);
+    end;
+    stop-workers(server.%workers);
+    with-lock (server.%lock)
+      server.%state := #"stopped";
+      // The threads refer to the server, and the garbage collector can't finalize objects that
+      // refer to each other.
+      server.%acceptors := #();
+      release-all(server.%changed);
+    end;
+  else
+    wait-for-server(server);
+  end;
+end function;
+
+// Wait until the server has been stopped. For use by a program that has nothing else to do.
+define function wait-for-server (server :: <http-server>) => ()
+  with-lock (server.%lock)
+    while (server.%state == #"running" | server.%state == #"stopping")
+      wait-for(server.%changed);
+    end;
+  end;
+end function;
+
+// Shut down idle connections, or all of them if `force?` is true, until there are none left or
+// the deadline passes. Returns true if there are none left.
+//
+// This only makes the threads that are using the connections stop waiting. They close them.
+define function close-connections
+    (server :: <http-server>, deadline :: <integer>, force? :: <boolean>)
+ => (closed? :: <boolean>)
+  with-lock (server.%lock)
+    iterate loop ()
+      let remaining = deadline - monotonic-milliseconds();
+      if (empty?(server.%connections))
+        #t
+      elseif (remaining > 0)
+        for (conn in server.%connections)
+          if (force? | conn.%phase == #"idle")
+            block ()
+              // Shutting down only input lets a request that has just arrived be handled.
+              shutdown(conn.%socket, if (force?) #"both" else #"input" end);
+            exception (<socket-error>)
+              #f                // The client has already closed it.
+            end;
+          end;
+        end;
+        // Look again soon, because a connection may have just become idle.
+        wait-for(server.%changed, timeout: min(remaining, 100) / 1000.0d0);
+        loop()
+      end
+    end iterate
+  end
+end function;
+
+
+// --------------------------------------------------------------------------------
+// Accepting connections
+
+// How often to check whether the server is being stopped.
+// TODO: Have stop-server wake the acceptors, when the sockets library has a way to do that.
+define constant $accept-timeout :: <real> = 0.1d0;
+
+// How long to wait after an error, which is probably that there are too many open files.
+define constant $accept-retry-delay :: <real> = 0.1d0;
+
+// The function of an acceptor thread.
+define function accept-connections
+    (server :: <http-server>, listener :: <tcp-server-socket>) => ()
+  while (~server.%stopping?)
+    if (wait-for-capacity(server))
+      block ()
+        add-connection(server, accept(listener, timeout: $accept-timeout));
+      exception (<socket-timeout-error>)
+        #f
+      exception (err :: <error>)
+        report-error("error accepting a connection: %s", error-message(err));
+        sleep($accept-retry-delay);
+      end;
+    end;
+  end;
+end function;
+
+// Wait until there are fewer than the maximum number of connections. Until then new ones wait
+// in the operating system's queue. Returns #f if that hasn't happened yet.
+define function wait-for-capacity (server :: <http-server>) => (capacity? :: <boolean>)
+  local method capacity? ()
+          server.%connections.size < server.%maximum-connections
+        end;
+  with-lock (server.%lock)
+    capacity?()
+      | begin
+          wait-for(server.%changed, timeout: $accept-timeout);
+          capacity?()
+        end
+  end
+end function;
+
+define function add-connection (server :: <http-server>, sock :: <client-socket>) => ()
+  let conn = make(<connection>, server: server, socket: sock);
+  let fd = sock.socket-descriptor;
+  with-lock (server.%lock)
+    server.%connections[fd] := conn;
+  end;
+  let done? = #f;
+  block ()
+    add-work(server.%workers, run-connection, conn);
+    done? := #t;
+  cleanup
+    // Perhaps there are too many threads.
+    if (~done?)
+      close-connection(conn);
+    end;
+  end;
+end function;
+
+define function run-connection (conn :: <connection>) => ()
+  block ()
+    serve-connection(conn);
+  cleanup
+    close-connection(conn);
+  exception (err :: <socket-error>)
+    #f                          // The client has gone away.
+  exception (err :: <error>)
+    report-error("error serving a connection: %s", error-message(err));
+  end;
+end function;
+
+define function close-connection (conn :: <connection>) => ()
+  let server = conn.%server;
+  let sock = conn.%socket;
+  with-lock (server.%lock)
+    // Remove it first, because the descriptor can be used again as soon as it's closed.
+    remove-key!(server.%connections, sock.socket-descriptor);
+    close-quietly(sock);
+    release-all(server.%changed);
+  end;
+end function;

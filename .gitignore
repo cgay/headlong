@@ -7,3 +7,6 @@ registry/
 
 # Sphinx output
 doc/build/
+
+# Python
+__pycache__/
