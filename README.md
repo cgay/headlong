@@ -1,6 +1,6 @@
-# http
+# headlong
 
-An HTTP client and server for [Open Dylan](https://opendylan.org). Only the parser is
+An HTTP client and server for [Dylan](https://opendylan.org). Only the parser is
 implemented so far. See [complete-plan.md](complete-plan.md).
 
 | Directory | Library       | Purpose                                        |
@@ -8,7 +8,7 @@ implemented so far. See [complete-plan.md](complete-plan.md).
 | `shared`  | `http-shared` | Code shared by the client and server           |
 | `server`  | `http-server` | Server library                                 |
 | `client`  | `http-client` | Client library                                 |
-| `toml`    | `toml`        | TOML parser                                    |
+| `toml`    | `toml`        | TOML parser (will be moved to its own library) |
 | `app`     | `headlong`    | Command line server, configured by a TOML file |
 
 ## Building and testing
