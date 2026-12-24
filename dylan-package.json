@@ -1,0 +1,16 @@
+{
+    "name": "http",
+    "description": "HTTP client and server",
+    "version": "0.1.0",
+    "url": "https://github.com/cgay/headlong",
+    "keywords": [ "http", "network", "web" ],
+    "dependencies": [
+        "strings@1.2",
+        "time@0.2",
+        "uncommon-dylan@1.0"
+    ],
+    "dev-dependencies": [
+        "sphinx-extensions",
+        "testworks"
+    ]
+}
