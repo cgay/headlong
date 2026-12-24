@@ -8,7 +8,12 @@ define library http-shared-test-suite
 end library;
 
 define module http-shared-test-suite
+  use byte-vector,
+    import: { copy-bytes };
   use common-dylan;
+  use simple-format,
+    import: { format-to-string };
+  use simple-random;
   use testworks;
 
   use http-shared;
