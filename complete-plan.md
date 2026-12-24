@@ -2,11 +2,11 @@
 
 This expands `plan.md`, which remains the statement of intent. Everything `plan.md` asks for
 is kept. Choices it leaves open are given a default here, marked **[default]** and collected
-in section 2 so they are easy to overrule. D1 was confirmed on 2026-12-23.
+in section 2 so they are easy to overrule. D1 and D7 have been decided.
 
 Written 2026-12-23 from a reading of `cgay/sockets`, `dylan-lang/http` (57df28b) and
 `dylan-lang/opendylan` (c19cb9c). Revised 2026-12-24 to use the `dev` branch of `cgay/sockets`,
-which was also built and tested (section 3). No other Dylan code was run for this plan.
+which was also built and tested (section 3), and the `time` library.
 
 ## 1. Goal and priorities
 
@@ -31,8 +31,12 @@ something significant.
 
 ### Not in the first release
 
-HTTP/3 (it needs QUIC over UDP), a caching proxy, WebSockets, Dylan Server Pages, server-side
-sessions, Windows support, and XML configuration.
+HTTP/3 (it needs QUIC over UDP), a caching proxy, WebSockets, server-side sessions, Windows
+support, and XML configuration.
+
+### Not part of this project
+
+Dylan Server Pages. It will be a separate project, in a modified form.
 
 ## 2. Decisions to confirm
 
@@ -42,9 +46,9 @@ sessions, Windows support, and XML configuration.
 | D2 | Platforms            | Linux (aarch64, x86_64) and macOS. FreeBSD best effort.         |
 | D3 | Concurrency          | Blocking handlers on a worker pool; idle connections in a poller |
 | D4 | Request and response | Passed to handlers explicitly, not through thread variables     |
-| D5 | TLS                  | OpenSSL, behind the transport interface, after HTTP/1.1 works   |
+| D5 | TLS                  | In the sockets repository, using OpenSSL. As its own library **(proposal, section 3.5)**. |
 | D6 | Old API              | Ideas reused, no source compatibility                           |
-| D7 | Server app name      | `hotfoot` (section 11)                                          |
+| D7 | Server app name      | **Decided, for now:** `headlong` (section 11)                   |
 | D8 | Package              | One Dylan package holding all the libraries, until `toml` splits |
 
 Why these defaults:
@@ -74,17 +78,18 @@ x86_64, so run the suite once on aarch64 Linux.
 - Deadlines that cover a whole `accept`, `receive-bytes`, `receive-line` or `send-bytes` call.
 - Non-blocking descriptors with waiting built in, `wait-for-socket`, and `shutdown`.
 - Error classes for reset, refused, timeout and address in use, with the `errno` value.
-- Connecting to each of a host's addresses in turn.
+- Connecting to a host that has several addresses.
 - `<socket-stream>`, a Dylan stream over a client socket.
 - IPv4, IPv6 and Unix domain sockets.
 
 ### 3.2 Additions, in the order they are needed
 
-None of these blocks the first working server. Each should be justified by a benchmark, except
-the first and fourth, which are needed for function.
+Only the first, a small change, is needed for the minimal server. The clock, waking `accept` and
+the poller are needed for function. The others should be justified by a benchmark.
 
 | Addition                         | Why                                                      |
 |----------------------------------|----------------------------------------------------------|
+| Export the monotonic clock       | Deadlines that cover several calls. Needed from milestone 3. |
 | A way to wake a blocked `accept` | Graceful stop. Closing a descriptor in one thread does not reliably wake another thread that is waiting on it. Until then, use `accept` with a short timeout. |
 | Skip `poll` when it isn't needed | See 3.3.                                                 |
 | An input buffer argument for `accept` | It allocates and zero-fills a new 4 KB buffer for every connection, so buffers cannot be reused. |
@@ -115,9 +120,6 @@ timeout, a call that has to wait also makes one avoidable `fcntl` call.
 
 ### 3.4 Points that affect the HTTP design
 
-- `<client-socket>` is not an open class, so a TLS socket defined in another library cannot
-  subclass it and cannot be used with `<socket-stream>`. Either open the class or put TLS
-  behind the transport interface in section 5. The plan assumes the second.
 - `<socket-stream>` copies data from the socket's buffer into its own. The HTTP body streams
   should read from the socket's buffer directly.
 - The input buffer grows to at most 64 KB and then signals a general `<socket-error>`. The
@@ -127,7 +129,36 @@ timeout, a call that has to wait also makes one avoidable `fcntl` call.
 - The package is not in the Dylan package catalog, so for now it must be checked out in the
   workspace next to this project.
 
-**Done when:** a server can be stopped cleanly, and a request on a busy connection with
+### 3.5 TLS
+
+TLS belongs with sockets, not with HTTP: other protocols can use it, and the hard parts are about
+descriptors, waiting and deadlines. A new wrapper is needed because Open Dylan's `ssl-network` is
+built on its own `network` library and exports no certificate verification or ALPN functions.
+
+HTTPS depends on this work, but plain HTTP does not.
+
+| Sockets side                                      | HTTP side                                  |
+|---------------------------------------------------|--------------------------------------------|
+| Handshake, send, receive, close, deadlines        | When to use TLS (`https`, listener settings) |
+| Certificate and host name verification            | Leaving verification on by default for `https` |
+| Loading certificates and keys                     | Which files to load, from the configuration |
+| ALPN and server name (SNI) support                | Which protocols to offer, and choosing HTTP/1.1 or HTTP/2 |
+
+A TLS socket is a kind of `<client-socket>`, so HTTP code uses the same send and receive functions
+for both and needs no transport layer of its own.
+
+**Proposal, not yet confirmed:** make it a separate library in the sockets repository, for example
+`tls-sockets`, so that programs that use only plain sockets do not link OpenSSL. This requires:
+
+- Making `<client-socket>` an open class. The send, receive, wait and shutdown generics are
+  already open. Opening the class may cost some compiler optimization, so measure it.
+- Starting TLS on a connection that is already accepted or connected, not inside `accept`. The
+  handshake then runs in a worker, and a slow client cannot hold up the acceptor.
+- A `wait-for-socket` method that knows about data OpenSSL has already decrypted. The
+  descriptor does not look ready then, so the server must check for such data before it
+  hands an idle connection to the poller.
+
+**Done when**, for the additions in 3.2: a server can be stopped cleanly, and a request on a busy connection with
 timeouts set takes one `recv` and one `send`.
 
 ## 4. Specifications
@@ -169,7 +200,6 @@ any deliberate exception. The rules most often missed:
 | File                | Contents                                                          |
 |---------------------|-------------------------------------------------------------------|
 | `library.dylan`     | Library and modules: `http-shared`, `http-shared-internals`       |
-| `transport.dylan`   | Interface over plain and TLS sockets: read, write, close, deadline |
 | `parser.dylan`      | Request line, status line, field lines                            |
 | `headers.dylan`     | Header storage and lookup                                         |
 | `header-values.dylan` | Media types, quality lists, dates, ranges, ETags                |
@@ -195,6 +225,27 @@ any deliberate exception. The rules most often missed:
   drained up to a limit, after which the connection is closed.
 - **Limits are explicit and configurable:** request target, field size, field count, total
   head size, body size, chunk extension size.
+
+### Dates and times
+
+Use the `time` library (<https://github.com/cgay/time>, version 0.2 in the package catalog) for
+all dates and times, not the `date` module in Open Dylan's `system` library.
+
+- **Writing HTTP dates** needs only a format string, made once as a constant:
+  `"{day}, {dd} {mon} {yyyy} {HH}:{MM}:{SS} GMT"`. I checked that it writes and reads the
+  example date in RFC 9110 correctly.
+- **Reading HTTP dates** also requires two obsolete forms (RFC 9110, section 5.6.7), one with a
+  two-digit year and one with a space-padded day. Those need a small parser of our own that
+  calls `compose-time`.
+- **File modification times** come from `file-property` as a `<date>`. Convert them to `<time>`
+  in one function in the static file code; nothing else should see a `<date>`.
+- **The `logging` library** uses `date` internally. That does not affect our code, but the
+  access log formats its own timestamps with `time`.
+- **Elapsed time and deadlines** need a monotonic clock, which `time` does not have. The sockets
+  library has one, but does not export it. Export it there, for deadlines that cover several
+  calls, such as reading a whole request.
+- **TOML dates and times** with an offset become `<time>`. TOML also has local dates and times
+  with no offset, which `time` has no classes for; the `toml` library defines small ones.
 
 ## 6. Server library
 
@@ -312,7 +363,8 @@ is valid only until the next read, and an empty range means the end of the body.
   them signal. The old client always signals, which hides the response body.
 - A request is retried automatically only if it is idempotent and a reused connection closed
   before any response byte arrived.
-- All of a host's addresses are tried in turn.
+- The client passes the host and connect timeout to the sockets library, and does not depend on
+  how the host's addresses are tried.
 - Later: cookie jar, proxies, content decoding.
 
 ## 8. TOML and the server application
@@ -325,11 +377,14 @@ is valid only until the next read, and an empty range means the end of the body.
 - TOML integers are 64-bit, but Dylan's `<integer>` is slightly narrower on 64-bit
   platforms. Signal an error for values that do not fit; never truncate.
 - Validate input as UTF-8 and keep strings as UTF-8 bytes in `<byte-string>`.
-- Test with the `toml-test` suite. It needs a small decoder program that prints tagged JSON.
+- Our own tests are in the `toml-test-suite` library, like those of the other libraries.
+- Also run the TOML project's external conformance tests
+  (<https://github.com/toml-lang/toml-test>). They need a small decoder program from us that
+  prints tagged JSON.
 
 ### Application
 
-`hotfoot --config server.toml`, plus `--check` to validate the file, `--listen` and
+`headlong --config server.toml`, plus `--check` to validate the file, `--listen` and
 `--root` to serve a directory without a file, and `--version`.
 
 ```toml
@@ -379,8 +434,9 @@ Additions needed to apply them:
 - **Subclasses.** The prefix is the class that defines the slot, not the subclass.
 - **Internals.** Test-only names go in a separate module, such as `http-server-internals`, so
   the public module stays clean.
-- **Test libraries.** Each directory has a second LID file, such as
-  `http-server-test-suite.lid`, listing its `*-tests.dylan` files.
+- **Test libraries.** Each library's tests are in a library named after it with `-test-suite`
+  added: `http-shared-test-suite`, `http-server-test-suite`, `http-client-test-suite` and
+  `toml-test-suite`. Its LID file is in the same directory and lists the `*-tests.dylan` files.
 - **Sealing.** Classes and generics on the request path are sealed and slots are typed. A
   class is open only if users are meant to subclass it, such as `<resource>`.
 - **Documentation check.** A script compares exported names with the Sphinx sources and fails
@@ -396,7 +452,7 @@ Additions needed to apply them:
 | Conformance  | Raw bytes sent to a live server, covering the table in section 4     |
 | Interop      | curl against our server; our client against nginx                    |
 | Robustness   | Random and mutated input, slow senders, early closes, resets         |
-| External     | `toml-test`; `h2spec` when HTTP/2 is added                           |
+| External     | The TOML project's conformance tests; `h2spec` when HTTP/2 is added  |
 
 Tests use port 0 and loopback only, so they can run in parallel and offline.
 
@@ -426,12 +482,11 @@ that grows with the number of headers.
 
 ## 11. Name for the server application
 
-**`hotfoot`** is my suggestion: "to hotfoot it" is to go somewhere in a hurry, and it is
-short and easy to type. Alternatives are `posthaste` and `fleetfoot`.
+The server application is called **`headlong`**, for now: it suggests speed, with some humor. The
+runner-up was `fernhill`.
 
-Web searches turned up no HTTP server with any of these names. That was a quick check of search
-results, not of package registries or trademarks. Avoid `velox` (there is a `velox-serve`)
-and `whippet` (there is a `whippet-server`).
+Use the name only for the application, its executable and its documentation. The libraries keep
+their plain names, so renaming the application later stays easy.
 
 ## 12. Milestones
 
@@ -446,15 +501,15 @@ that runs.
 | 3  | Minimal server     | 2          | Medium | Fixed routes, keep-alive and deadlines work; first baseline recorded |
 | 4  | Full server        | 3          | Large  | Routing, forms, static files, logging and graceful stop work; conformance table filled in |
 | 5  | Client             | 2          | Large  | Simple, streaming and low-level reads work; pooling and redirects pass |
-| 6  | TOML               | 0          | Medium | `toml-test` passes                         |
+| 6  | TOML               | 0          | Medium | `toml-test-suite` and the TOML project's conformance tests pass |
 | 7  | Server application | 4, 6       | Small  | A configured site is served from a TOML file |
 | 8  | Throughput         | 1, 4       | Large  | Poller in place; targets set at milestone 3 met |
-| 9  | TLS                | 4, 5       | Large  | HTTPS works both ways; bad certificates are rejected |
+| 9  | HTTPS              | 4, 5, TLS in sockets | Medium | HTTPS works both ways; bad certificates are rejected |
 |    | **First release**  | 0-9        |        |                                            |
 | 10 | HTTP/2             | 9          | Large  | `h2spec` passes; client and server negotiate it |
 
-Milestones 1 and 6 can proceed alongside 2 and 3, and 5 alongside 4. Milestone 4 needs only the
-clean stop from milestone 1.
+Milestones 1 and 6 can proceed alongside 2 and 3, and 5 alongside 4. From milestone 1,
+milestone 3 needs only the monotonic clock, and 4 only the clean stop.
 
 ### First tasks
 
@@ -471,7 +526,7 @@ clean stop from milestone 1.
 | The sockets `dev` branch changes before it is merged | Use only its documented API; rerun its tests when it is merged |
 | Garbage collection limits scaling        | Measure allocation from milestone 3; consider several processes sharing a port |
 | Performance work complicates the API     | Keep the fast path internal; review the examples in this plan at each milestone |
-| TLS is larger than expected              | Open Dylan's OpenSSL wrapper is tied to its own sockets and exports no certificate verification or ALPN functions; plan for a new wrapper |
+| TLS in sockets is late or larger than expected | Start it alongside milestones 4 and 5; everything before milestone 9 works without it |
 | Parser security errors                   | Strict parsing by default, smuggling tests, and fuzzing from milestone 2 |
 | Old habits copied from the old library   | Reuse its API ideas, not its request path        |
 
@@ -481,5 +536,5 @@ clean stop from milestone 1.
 - `QUERY` method: <https://datatracker.ietf.org/doc/html/rfc10008>
 - Cookie draft: <https://datatracker.ietf.org/doc/draft-ietf-httpbis-rfc6265bis/>
 - TOML 1.1.0: <https://toml.io/en/v1.1.0>
-- Code: <https://github.com/cgay/sockets>, <https://github.com/dylan-lang/http>,
-  <https://github.com/dylan-lang/opendylan>
+- Code: <https://github.com/cgay/sockets>, <https://github.com/cgay/time>,
+  <https://github.com/dylan-lang/http>, <https://github.com/dylan-lang/opendylan>
