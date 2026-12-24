@@ -92,6 +92,7 @@ others should be justified by a benchmark.
 | A way to wake a blocked `accept` | Graceful stop. Closing a descriptor in one thread does not reliably wake another thread that is waiting on it. Until then, use `accept` with a short timeout. |
 | Skip `poll` when it isn't needed | See 3.3.                                                 |
 | An input buffer argument for `accept` | It allocates and zero-fills a new 4 KB buffer for every connection, so buffers cannot be reused. |
+| Pause if `send` fails after `poll` says it's ready | Happens when Linux is short of socket memory, and is now a busy loop. See `benchmarks/results/2026-12-24-baseline.md`. |
 | `epoll` and `kqueue`             | The poller for idle connections. `wait-for-socket` takes one socket; `c-poll` can take many, but its cost grows with their number. |
 | `accept4`                        | Saves two `fcntl` calls per connection. Not on macOS.    |
 | Peer address formatted on demand | `accept` builds the address string every time, even if nothing logs it. |
