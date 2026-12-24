@@ -1,6 +1,7 @@
 Library: http-shared
 Target-type: dll
 Files: library
+       status
        errors
        limits
        characters

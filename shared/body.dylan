@@ -20,8 +20,8 @@ define function response-body-framing
   let status = head.%status;
   if (request-method = "HEAD"
         | status < 200
-        | status == 204
-        | status == 304
+        | status == $status-no-content
+        | status == $status-not-modified
         | (request-method = "CONNECT" & status < 300))
     // Fields that describe a body are ignored.
     values(#"none", #f)
@@ -42,10 +42,11 @@ define function field-framing
   let content-length = find-known-field(fields, $content-length-id, 0);
   if (transfer-encoding)
     if (content-length)
-      parse-error(400, "message has both Transfer-Encoding and Content-Length");
+      parse-error($status-bad-request,
+                  "message has both Transfer-Encoding and Content-Length");
     end;
     if (head.%minor-version == 0)
-      parse-error(400, "HTTP/1.0 message has Transfer-Encoding");
+      parse-error($status-bad-request, "HTTP/1.0 message has Transfer-Encoding");
     end;
     check-transfer-encoding(fields, transfer-encoding);
     values(#"chunked", #f)
@@ -80,7 +81,8 @@ define function check-transfer-encoding
                       if (bpos == epos)
                         #f      // Empty list elements are to be ignored.
                       elseif (chunked?)
-                        parse-error(400, "chunked is not the last transfer coding");
+                        parse-error($status-bad-request,
+                                    "chunked is not the last transfer coding");
                       elseif (bytes-equal-ic?(fields.%data, bpos, epos, "chunked"))
                         chunked? := #t;
                       else
@@ -89,9 +91,9 @@ define function check-transfer-encoding
                     end,
                     fields, $transfer-encoding-id, index);
   if (~chunked?)
-    parse-error(400, "chunked is not the last transfer coding");
+    parse-error($status-bad-request, "chunked is not the last transfer coding");
   elseif (other?)
-    parse-error(501, "unsupported transfer coding");
+    parse-error($status-not-implemented, "unsupported transfer coding");
   end;
 end function;
 
@@ -105,14 +107,16 @@ define function parse-content-length
   let length :: false-or(<integer>) = #f;
   do-field-elements(method (bpos :: <integer>, epos :: <integer>)
                       if (bpos == epos | skip-digits(data, bpos, epos) < epos)
-                        parse-error(400, "invalid Content-Length");
+                        parse-error($status-bad-request, "invalid Content-Length");
                       end;
                       if (epos - bpos > $maximum-length-digits)
-                        parse-error(413, "Content-Length is too large");
+                        parse-error($status-content-too-large,
+                                    "Content-Length is too large");
                       end;
                       let n = parse-digits(data, bpos, epos);
                       if (length & length ~== n)
-                        parse-error(400, "message has conflicting Content-Length values");
+                        parse-error($status-bad-request,
+                                    "message has conflicting Content-Length values");
                       end;
                       length := n;
                     end,
@@ -214,12 +218,13 @@ define function decode-framing-byte
     #"size" =>
       if (char-in-class?(byte, $hex-char))
         if (decoder.%size-digits == $maximum-size-digits)
-          parse-error(400, "chunk size has more than %d digits", $maximum-size-digits);
+          parse-error($status-bad-request,
+                      "chunk size has more than %d digits", $maximum-size-digits);
         end;
         decoder.%size := decoder.%size * 16 + hex-digit-value(byte);
         decoder.%size-digits := decoder.%size-digits + 1;
       elseif (decoder.%size-digits == 0)
-        parse-error(400, "invalid chunk size");
+        parse-error($status-bad-request, "invalid chunk size");
       elseif (byte == $cr)
         decoder.%state := #"size-lf";
       else
@@ -235,7 +240,7 @@ define function decode-framing-byte
       elseif (char-in-class?(byte, $field-char))
         count-extension-byte(decoder);
       else
-        parse-error(400, "invalid character in chunk extension");
+        parse-error($status-bad-request, "invalid character in chunk extension");
       end;
     #"size-lf" =>
       expect-byte(byte, $lf);
@@ -265,14 +270,14 @@ define function start-extension (decoder :: <chunked-decoder>, byte :: <byte>) =
   elseif (blank?(byte))
     decoder.%state := #"size-blanks";
   else
-    parse-error(400, "invalid chunk size");
+    parse-error($status-bad-request, "invalid chunk size");
   end;
   count-extension-byte(decoder);
 end function;
 
 define function expect-byte (byte :: <byte>, expected :: <byte>) => ()
   if (byte ~== expected)
-    parse-error(400, "expected CRLF in chunked body");
+    parse-error($status-bad-request, "expected CRLF in chunked body");
   end;
 end function;
 
@@ -280,7 +285,7 @@ define function count-extension-byte (decoder :: <chunked-decoder>) => ()
   let count = decoder.%extension-bytes + 1;
   let limit = decoder.%limits.%chunk-extension-bytes;
   if (count > limit)
-    parse-error(400, "chunk extensions are longer than %d bytes", limit);
+    parse-error($status-bad-request, "chunk extensions are longer than %d bytes", limit);
   end;
   decoder.%extension-bytes := count;
 end function;
@@ -303,7 +308,8 @@ define function decode-trailers
   let nbytes = (section-epos | epos) - bpos;
   let limit = decoder.%limits.%head-bytes;
   if (nbytes > limit | (~section-epos & nbytes == limit))
-    parse-error(431, "trailer section is larger than %d bytes", limit);
+    parse-error($status-request-header-fields-too-large,
+                "trailer section is larger than %d bytes", limit);
   end;
   if (section-epos)
     clear-fields(decoder.%trailers, data);

@@ -26,7 +26,8 @@ define test test-request-framing ()
   assert-equal(12, request-framing("1.1", "Content-Length: 12"));
   assert-equal(12, request-framing("1.0", "Content-Length: 12"));
   assert-equal(1000, request-framing("1.1", "Content-Length: 1000"));
-  assert-equal(413, request-framing("1.1", "Content-Length: 1001"),
+  assert-equal($status-content-too-large,
+               request-framing("1.1", "Content-Length: 1001"),
                "content-length limit exceeded gives 413 error");
   assert-equal(#"chunked", request-framing("1.1", "Transfer-Encoding: chunked"));
   assert-equal(#"chunked", request-framing("1.1", "transfer-encoding: CHUNKED"));
@@ -36,46 +37,60 @@ end test;
 define test test-content-length-smuggling ()
   for (value in #("", "+5", "-5", "5x", "0x5", "5 5", "5;", "5.0", "5,", ",5", "5,,5", "\"5\"",
                   "5, 6", "five"))
-    assert-equal(400, request-framing("1.1", concatenate("Content-Length: ", value)),
+    assert-equal($status-bad-request,
+                 request-framing("1.1", concatenate("Content-Length: ", value)),
                  "Content-Length: %s", value);
   end;
-  assert-equal(400, request-framing("1.1", "Content-Length: 5", "Content-Length: 6"),
+  assert-equal($status-bad-request,
+               request-framing("1.1", "Content-Length: 5", "Content-Length: 6"),
                "conflicting content-length values give 400 error");
-  assert-equal(400, request-framing("1.1", "Content-Length: 5", "A: b", "content-length: 05x"),
+  assert-equal($status-bad-request,
+               request-framing("1.1", "Content-Length: 5", "A: b", "content-length: 05x"),
                "invalid second content-length gives 400 error");
   assert-equal(5, request-framing("1.1", "Content-Length: 5", "Content-Length: 5"));
   assert-equal(5, request-framing("1.1", "Content-Length: 5, 5"));
   // 2^64 + 5
-  assert-equal(413, request-framing("1.1", "Content-Length: 18446744073709551621"),
+  assert-equal($status-content-too-large,
+               request-framing("1.1", "Content-Length: 18446744073709551621"),
                "content-length that would overflow gives 413 error");
 end test;
 
 define test test-transfer-encoding-smuggling ()
-  assert-equal(400, request-framing("1.1", "Transfer-Encoding: chunked", "Content-Length: 5"),
+  assert-equal($status-bad-request,
+               request-framing("1.1", "Transfer-Encoding: chunked", "Content-Length: 5"),
                "transfer-encoding followed by content-length gives 400 error");
-  assert-equal(400, request-framing("1.1", "Content-Length: 5", "Transfer-Encoding: chunked"),
+  assert-equal($status-bad-request,
+               request-framing("1.1", "Content-Length: 5", "Transfer-Encoding: chunked"),
                "content-length followed by transfer-encoding gives 400 error");
-  assert-equal(400, request-framing("1.1", "Content-Length: 5", "Transfer-Encoding: x"),
+  assert-equal($status-bad-request,
+               request-framing("1.1", "Content-Length: 5", "Transfer-Encoding: x"),
                "content-length with unknown transfer-encoding gives 400 error");
-  assert-equal(400, request-framing("1.0", "Transfer-Encoding: chunked"),
+  assert-equal($status-bad-request,
+               request-framing("1.0", "Transfer-Encoding: chunked"),
                "transfer-encoding in HTTP/1.0 request gives 400 error");
   for (value in #("", ",", "xchunked", "chunkedx", "\"chunked\"", "identity", "gzip",
                   "chunked, chunked", "chunked, gzip", "chunked, identity", "chunked;a=b",
                   "chunked gzip", "\<0b>chunked"))
-    assert-equal(400, request-framing("1.1", concatenate("Transfer-Encoding: ", value)),
+    assert-equal($status-bad-request,
+                 request-framing("1.1", concatenate("Transfer-Encoding: ", value)),
                  "Transfer-Encoding: %s", value);
   end;
-  assert-equal(400, request-framing("1.1", "Transfer-Encoding: chunked",
-                                    "Transfer-Encoding: identity"),
+  assert-equal($status-bad-request,
+               request-framing("1.1", "Transfer-Encoding: chunked",
+                               "Transfer-Encoding: identity"),
                "transfer coding after chunked in a second field gives 400 error");
-  assert-equal(400, request-framing("1.1", "Transfer-Encoding : chunked"),
+  assert-equal($status-bad-request,
+               request-framing("1.1", "Transfer-Encoding : chunked"),
                "space before colon in transfer-encoding gives 400 error");
-  assert-equal(400, request-framing("1.1", "Transfer-Encoding:", " chunked"),
+  assert-equal($status-bad-request,
+               request-framing("1.1", "Transfer-Encoding:", " chunked"),
                "transfer-encoding on a continuation line gives 400 error");
-  assert-equal(501, request-framing("1.1", "Transfer-Encoding: gzip, chunked"),
+  assert-equal($status-not-implemented,
+               request-framing("1.1", "Transfer-Encoding: gzip, chunked"),
                "unsupported transfer coding gives 501 error");
-  assert-equal(501, request-framing("1.1", "Transfer-Encoding: gzip",
-                                    "Transfer-Encoding: chunked"),
+  assert-equal($status-not-implemented,
+               request-framing("1.1", "Transfer-Encoding: gzip",
+                               "Transfer-Encoding: chunked"),
                "unsupported transfer coding in a separate field gives 501 error");
 end test;
 
@@ -94,24 +109,27 @@ define function response-framing
 end function;
 
 define test test-response-framing ()
-  assert-equal(#"until-close", response-framing("GET", 200));
-  assert-equal(5, response-framing("GET", 200, "Content-Length: 5"));
-  assert-equal(5, response-framing("POST", 404, "Content-Length: 5"));
-  assert-equal(#"chunked", response-framing("GET", 200, "Transfer-Encoding: chunked"));
-  assert-equal(400, response-framing("GET", 200, "Transfer-Encoding: chunked",
-                                     "Content-Length: 5"),
+  assert-equal(#"until-close", response-framing("GET", $status-ok));
+  assert-equal(5, response-framing("GET", $status-ok, "Content-Length: 5"));
+  assert-equal(5, response-framing("POST", $status-not-found, "Content-Length: 5"));
+  assert-equal(#"chunked", response-framing("GET", $status-ok, "Transfer-Encoding: chunked"));
+  assert-equal($status-bad-request,
+               response-framing("GET", $status-ok, "Transfer-Encoding: chunked",
+                                "Content-Length: 5"),
                "response with transfer-encoding and content-length gives 400 error");
-  assert-equal(400, response-framing("GET", 200, "Content-Length: 5", "Content-Length: 6"),
+  assert-equal($status-bad-request,
+               response-framing("GET", $status-ok, "Content-Length: 5", "Content-Length: 6"),
                "response with conflicting content-length values gives 400 error");
   // These never have a body, whatever the fields say.
-  assert-equal(#"none", response-framing("HEAD", 200, "Content-Length: 5"));
-  assert-equal(#"none", response-framing("HEAD", 200, "Transfer-Encoding: chunked"));
-  assert-equal(#"none", response-framing("GET", 100));
-  assert-equal(#"none", response-framing("GET", 101));
-  assert-equal(#"none", response-framing("GET", 204, "Content-Length: 5"));
-  assert-equal(#"none", response-framing("GET", 304, "Content-Length: 5"));
-  assert-equal(#"none", response-framing("CONNECT", 200, "Content-Length: 5"));
-  assert-equal(5, response-framing("CONNECT", 407, "Content-Length: 5"));
+  assert-equal(#"none", response-framing("HEAD", $status-ok, "Content-Length: 5"));
+  assert-equal(#"none", response-framing("HEAD", $status-ok, "Transfer-Encoding: chunked"));
+  assert-equal(#"none", response-framing("GET", $status-continue));
+  assert-equal(#"none", response-framing("GET", $status-switching-protocols));
+  assert-equal(#"none", response-framing("GET", $status-no-content, "Content-Length: 5"));
+  assert-equal(#"none", response-framing("GET", $status-not-modified, "Content-Length: 5"));
+  assert-equal(#"none", response-framing("CONNECT", $status-ok, "Content-Length: 5"));
+  assert-equal(5, response-framing("CONNECT", $status-proxy-authentication-required,
+                                   "Content-Length: 5"));
 end test;
 
 
@@ -200,18 +218,18 @@ end test;
 define test test-chunk-extensions ()
   check-chunked("1;a\r\nx\r\n0;b=c;d=\"e;\\\"f\"\r\n\r\n", "x");
   check-chunked("1 \t;a = b\r\nx\r\n0\r\n\r\n", "x");
-  check-chunked("1;a\nx\r\n0\r\n\r\n", 400);
-  check-chunked("1;a\rb\r\nx\r\n0\r\n\r\n", 400);
-  check-chunked("1;\<0>\r\nx\r\n0\r\n\r\n", 400);
+  check-chunked("1;a\nx\r\n0\r\n\r\n", $status-bad-request);
+  check-chunked("1;a\rb\r\nx\r\n0\r\n\r\n", $status-bad-request);
+  check-chunked("1;\<0>\r\nx\r\n0\r\n\r\n", $status-bad-request);
 end test;
 
 define test test-chunked-trailers ()
   check-chunked("1\r\nx\r\n0\r\nA: b\r\nC:\r\n\r\n", "x", trailers: "A=b|C=");
-  check-chunked("0\r\nA : b\r\n\r\n", 400);
-  check-chunked("0\r\nA: b\r\n c\r\n\r\n", 400);
-  check-chunked("0\r\nA: b\n\r\n", 400);
-  check-chunked("0\r\nA: b\r\n\n", 400);
-  check-chunked("0\r\n\n", 400);
+  check-chunked("0\r\nA : b\r\n\r\n", $status-bad-request);
+  check-chunked("0\r\nA: b\r\n c\r\n\r\n", $status-bad-request);
+  check-chunked("0\r\nA: b\n\r\n", $status-bad-request);
+  check-chunked("0\r\nA: b\r\n\n", $status-bad-request);
+  check-chunked("0\r\n\n", $status-bad-request);
 end test;
 
 define test test-bad-chunked ()
@@ -222,7 +240,7 @@ define test test-bad-chunked ()
                    // 2^64 + 1, which must not be taken for 1.
                    "10000000000000001\r\nx\r\n",
                    "000000000000001\r\nx\r\n"))
-    check-chunked(string, 400);
+    check-chunked(string, $status-bad-request);
   end;
 end test;
 
@@ -235,11 +253,11 @@ define test test-chunked-limits ()
           end;
         end;
   verify("xyzxy", body-bytes: 5);
-  verify(413, body-bytes: 4);
+  verify($status-content-too-large, body-bytes: 4);
   verify("xyzxy", chunk-extension-bytes: 5);
-  verify(400, chunk-extension-bytes: 4);
+  verify($status-bad-request, chunk-extension-bytes: 4);
   verify("xyzxy", head-bytes: 14);
-  verify(431, head-bytes: 13);
+  verify($status-request-header-fields-too-large, head-bytes: 13);
   verify("xyzxy", field-count: 2);
-  verify(431, field-count: 1);
+  verify($status-request-header-fields-too-large, field-count: 1);
 end test;

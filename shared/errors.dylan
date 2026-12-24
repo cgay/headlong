@@ -10,7 +10,7 @@ end class;
 // where the next message starts, so the connection must be closed.
 define sealed class <http-parse-error> (<http-error>)
   // The status code with which a server should respond. Not meaningful in a client.
-  constant slot %status :: <integer> = 400,
+  constant slot %status :: <integer> = $status-bad-request,
     init-keyword: status:;
 end class;
 

@@ -79,7 +79,8 @@ define function check-bad-request (status :: <integer>, #rest head-lines) => ()
 end function;
 
 define function check-bad-response (#rest head-lines) => ()
-  check-all-splits(<response-head>, concatenate(apply(lines, head-lines), "\r\n"), 400, #f);
+  check-all-splits(<response-head>, concatenate(apply(lines, head-lines), "\r\n"),
+                   $status-bad-request, #f);
 end function;
 
 define test test-parse-request ()
@@ -119,8 +120,8 @@ define test test-empty-lines-before-request ()
   let request = "GET / HTTP/1.1\r\nHost: a\r\n\r\n";
   check-request(concatenate("\r\n", request), "GET / origin none #f|1.1|Host=a");
   check-request(concatenate("\r\n\r\n", request), "GET / origin none #f|1.1|Host=a");
-  check-all-splits(<request-head>, concatenate("\n", request), 400, #f);
-  check-all-splits(<request-head>, concatenate("\r", request), 400, #f);
+  check-all-splits(<request-head>, concatenate("\n", request), $status-bad-request, #f);
+  check-all-splits(<request-head>, concatenate("\r", request), $status-bad-request, #f);
   check-bad-response("", "HTTP/1.1 200 OK");
 end test;
 
@@ -137,22 +138,27 @@ define test test-target-forms ()
   assert-equal(#"origin", form("GET", "/"));
   assert-equal(#"origin", form("OPTIONS", "/*"));
   assert-equal(#"asterisk", form("OPTIONS", "*"));
-  assert-equal(400, form("GET", "*"),
+  assert-equal($status-bad-request,
+               form("GET", "*"),
                "asterisk target without OPTIONS gives 400 error");
-  assert-equal(400, form("OPTIONS", "**"),
+  assert-equal($status-bad-request,
+               form("OPTIONS", "**"),
                "target starting with an asterisk gives 400 error");
   assert-equal(#"absolute", form("GET", "http://example.com/"));
-  assert-equal(400, form("GET", "example.com/"),
+  assert-equal($status-bad-request,
+               form("GET", "example.com/"),
                "absolute target without a scheme gives 400 error");
-  assert-equal(400, form("GET", "://example.com/"),
+  assert-equal($status-bad-request,
+               form("GET", "://example.com/"),
                "absolute target with an empty scheme gives 400 error");
-  assert-equal(400, form("GET", "?q=1"),
+  assert-equal($status-bad-request,
+               form("GET", "?q=1"),
                "target with only a query gives 400 error");
   assert-equal(#"authority", form("CONNECT", "example.com:443"));
   assert-equal(#"authority", form("CONNECT", "[::1]:443"));
   for (target in #("example.com", "example.com:", ":443", "/", "*", "http://example.com:443",
                    "user@example.com:443", "[::1]", "[]:443", "a:443x"))
-    assert-equal(400, form("CONNECT", target), target);
+    assert-equal($status-bad-request, form("CONNECT", target), target);
   end;
 end test;
 
@@ -164,11 +170,11 @@ define test test-bad-request-line ()
                  "G(T / HTTP/1.1", "GET /a b HTTP/1.1", "GET /# HTTP/1.1",
                  "GET /\<0> HTTP/1.1", "GET /\<7f> HTTP/1.1", "GET /\<e9> HTTP/1.1",
                  "GET /\r HTTP/1.1", "GET / HTTP/1.1\r"))
-    check-bad-request(400, line, "Host: a");
+    check-bad-request($status-bad-request, line, "Host: a");
   end;
-  check-bad-request(505, "GET / HTTP/2.0", "Host: a");
-  check-bad-request(505, "GET / HTTP/0.9", "Host: a");
-  check-bad-request(505, "PRI * HTTP/2.0");
+  check-bad-request($status-http-version-not-supported, "GET / HTTP/2.0", "Host: a");
+  check-bad-request($status-http-version-not-supported, "GET / HTTP/0.9", "Host: a");
+  check-bad-request($status-http-version-not-supported, "PRI * HTTP/2.0");
 end test;
 
 define test test-parse-response ()
@@ -199,25 +205,25 @@ define test test-bad-field-lines ()
   for (line in #("A : b", "A\t: b", " A: b", "\tA: b", ": b", "A", "A b: c", "A(: b",
                  "\<e9>: b", "A: b\<0>c", "A: b\<1>c", "A: b\<7f>c", "A: b\rc", "\rA: b",
                  "A\r: b", "A: b\r", " ", "\r"))
-    check-bad-request(400, "GET / HTTP/1.1", "Host: a", line);
-    check-bad-request(400, "GET / HTTP/1.1", "Host: a", line, "B: c");
+    check-bad-request($status-bad-request, "GET / HTTP/1.1", "Host: a", line);
+    check-bad-request($status-bad-request, "GET / HTTP/1.1", "Host: a", line, "B: c");
   end;
   // As the first line, where there is no field for it to continue.
-  check-bad-request(400, "GET / HTTP/1.1", " Host: a");
+  check-bad-request($status-bad-request, "GET / HTTP/1.1", " Host: a");
   check-bad-response("HTTP/1.1 200 OK", " A: b");
   check-bad-response("HTTP/1.1 200 OK", "A : b");
 end test;
 
 define test test-bare-lf ()
-  check-all-splits(<request-head>, "GET / HTTP/1.1\nHost: a\r\n\r\n", 400, #f);
-  check-all-splits(<request-head>, "GET / HTTP/1.1\r\nHost: a\n\r\n", 400, #f);
-  check-all-splits(<request-head>, "GET / HTTP/1.1\r\nHost: a\r\n\n", 400, #f);
-  check-all-splits(<request-head>, "GET / HTTP/1.0\n\n", 400, #f);
-  check-all-splits(<response-head>, "HTTP/1.1 200 OK\nA: b\n\n", 400, #f);
+  check-all-splits(<request-head>, "GET / HTTP/1.1\nHost: a\r\n\r\n", $status-bad-request, #f);
+  check-all-splits(<request-head>, "GET / HTTP/1.1\r\nHost: a\n\r\n", $status-bad-request, #f);
+  check-all-splits(<request-head>, "GET / HTTP/1.1\r\nHost: a\r\n\n", $status-bad-request, #f);
+  check-all-splits(<request-head>, "GET / HTTP/1.0\n\n", $status-bad-request, #f);
+  check-all-splits(<response-head>, "HTTP/1.1 200 OK\nA: b\n\n", $status-bad-request, #f);
 end test;
 
 define test test-continuation-lines ()
-  check-bad-request(400, "GET / HTTP/1.1", "Host: a", "A: b", " c");
+  check-bad-request($status-bad-request, "GET / HTTP/1.1", "Host: a", "A: b", " c");
   check-response("HTTP/1.1 200 OK\r\nA: b \r\n\t c\r\n d \r\nE: f\r\n\r\n",
                  "200 OK|1.1|A=b     c   d|E=f");
   check-response("HTTP/1.1 200 OK\r\nA:\r\n b\r\n\r\n", "200 OK|1.1|A=b");
@@ -226,12 +232,12 @@ define test test-continuation-lines ()
 end test;
 
 define test test-host ()
-  check-bad-request(400, "GET / HTTP/1.1");
-  check-bad-request(400, "GET / HTTP/1.1", "Host: a", "Host: a");
-  check-bad-request(400, "GET / HTTP/1.0", "Host: a", "hOST: b");
+  check-bad-request($status-bad-request, "GET / HTTP/1.1");
+  check-bad-request($status-bad-request, "GET / HTTP/1.1", "Host: a", "Host: a");
+  check-bad-request($status-bad-request, "GET / HTTP/1.0", "Host: a", "hOST: b");
   for (host in #("a b", "a/b", "user@a", "a:b", "a:80:80", "a:-1", "[::1", "::1", "[]",
                  "[::g]", "[::1]x", "a%2", "a%zz", "a\\b", "\<e9>", "http://a", "a?b", "a#b"))
-    check-bad-request(400, "GET / HTTP/1.1", concatenate("Host: ", host));
+    check-bad-request($status-bad-request, "GET / HTTP/1.1", concatenate("Host: ", host));
   end;
   for (host in #("", "a", "a:", "a:80", "1.2.3.4", "[::1]", "[::ffff:1.2.3.4]:8080", "a%2Fb",
                  "a_b.example."))
@@ -251,20 +257,22 @@ define test test-head-limits ()
           end;
         end;
   verify(expected, head-bytes: request.size);
-  verify(431, head-bytes: request.size - 1);
-  verify(431, head-bytes: 25);
-  verify(414, head-bytes: 10);
+  verify($status-request-header-fields-too-large, head-bytes: request.size - 1);
+  verify($status-request-header-fields-too-large, head-bytes: 25);
+  verify($status-uri-too-long, head-bytes: 10);
   verify(expected, target-bytes: 4);
-  verify(414, target-bytes: 3);
+  verify($status-uri-too-long, target-bytes: 3);
   verify(expected, field-bytes: 10);
-  verify(431, field-bytes: 9);
+  verify($status-request-header-fields-too-large, field-bytes: 9);
   verify(expected, field-count: 2);
-  verify(431, field-count: 1);
+  verify($status-request-header-fields-too-large, field-count: 1);
   // Empty lines and continuation lines count too.
-  assert-equal(414, parse-in-steps(<request-head>, "\r\n\r\n\r\n\r\n", #(8), head-bytes: 8),
+  assert-equal($status-uri-too-long,
+               parse-in-steps(<request-head>, "\r\n\r\n\r\n\r\n", #(8), head-bytes: 8),
                "empty lines exceeding head-bytes limit give 414 error");
-  assert-equal(431, parse-in-steps(<response-head>, "HTTP/1.1 200 \r\nA: b\r\n cdef\r\n\r\n",
-                                   #(30), field-bytes: 9),
+  assert-equal($status-request-header-fields-too-large,
+               parse-in-steps(<response-head>, "HTTP/1.1 200 \r\nA: b\r\n cdef\r\n\r\n",
+                              #(30), field-bytes: 9),
                "continuation line exceeding field-bytes limit gives 431 error");
 end test;
 

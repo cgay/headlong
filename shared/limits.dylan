@@ -34,6 +34,6 @@ define function check-body-size
     (nbytes :: <integer>, limits :: <http-limits>) => ()
   let limit = limits.%body-bytes;
   if (limit & nbytes > limit)
-    parse-error(413, "message body is larger than %d bytes", limit);
+    parse-error($status-content-too-large, "message body is larger than %d bytes", limit);
   end;
 end function;

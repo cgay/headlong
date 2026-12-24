@@ -94,7 +94,7 @@ define function find-section-end
       if (data[pos] ~== $lf)
         loop(pos + 1)
       elseif (pos == section-bpos | data[pos - 1] ~== $cr)
-        parse-error(400, "line does not end with CRLF");
+        parse-error($status-bad-request, "line does not end with CRLF");
       elseif (pos - 1 == section-bpos | data[pos - 2] == $lf)
         pos + 1
       else
@@ -171,9 +171,10 @@ define function head-too-large
         pos >= epos | (data[pos] ~== $lf & loop(pos + 1))
       end;
   if (in-start-line? & instance?(head, <request-head>))
-    parse-error(414, "request target is too long")
+    parse-error($status-uri-too-long, "request target is too long")
   else
-    parse-error(431, "message head is larger than %d bytes", head.%limits.%head-bytes)
+    parse-error($status-request-header-fields-too-large,
+                "message head is larger than %d bytes", head.%limits.%head-bytes)
   end
 end function;
 
@@ -193,15 +194,16 @@ define method parse-start-line
  => (next :: <integer>)
   let method-epos = skip-class(data, bpos, $token-char);
   if (method-epos == bpos | data[method-epos] ~== $space)
-    parse-error(400, "invalid method in request line");
+    parse-error($status-bad-request, "invalid method in request line");
   end;
   let target-bpos = method-epos + 1;
   let target-epos = skip-class(data, target-bpos, $target-char);
   if (target-epos == target-bpos | data[target-epos] ~== $space)
-    parse-error(400, "invalid target in request line");
+    parse-error($status-bad-request, "invalid target in request line");
   end;
   if (target-epos - target-bpos > head.%limits.%target-bytes)
-    parse-error(414, "request target is longer than %d bytes", head.%limits.%target-bytes);
+    parse-error($status-uri-too-long,
+                "request target is longer than %d bytes", head.%limits.%target-bytes);
   end;
   let version-epos = parse-version(head, data, target-epos + 1);
   let next = skip-line-end(data, version-epos);
@@ -217,16 +219,16 @@ define method parse-start-line
  => (next :: <integer>)
   let version-epos = parse-version(head, data, bpos);
   if (data[version-epos] ~== $space)
-    parse-error(400, "invalid status line");
+    parse-error($status-bad-request, "invalid status line");
   end;
   let status-bpos = version-epos + 1;
   let status-epos = skip-class(data, status-bpos, $digit-char);
   if (status-epos - status-bpos ~== 3)
-    parse-error(400, "invalid status code");
+    parse-error($status-bad-request, "invalid status code");
   end;
   let status = parse-digits(data, status-bpos, status-epos);
   if (status < 100)
-    parse-error(400, "invalid status code");
+    parse-error($status-bad-request, "invalid status code");
   end;
   // The space after the status is required even if there's no reason, but many servers omit
   // both, and that can't be mistaken for anything else.
@@ -250,7 +252,7 @@ define function skip-line-end
   if (data[bpos] == $cr & data[bpos + 1] == $lf)
     bpos + 2
   else
-    parse-error(400, "invalid character in message head")
+    parse-error($status-bad-request, "invalid character in message head")
   end
 end function;
 
@@ -271,10 +273,10 @@ define function parse-version
         end
       end;
   if (~valid?)
-    parse-error(400, "invalid HTTP version");
+    parse-error($status-bad-request, "invalid HTTP version");
   end;
   if (data[bpos + 5] ~== as(<integer>, '1'))
-    parse-error(505, "unsupported HTTP version");
+    parse-error($status-http-version-not-supported, "unsupported HTTP version");
   end;
   // A later minor version is treated as 1.1, the latest there is (RFC 9110, section 2.5).
   head.%minor-version := if (data[bpos + 7] == as(<integer>, '0')) 0 else 1 end;
@@ -290,14 +292,15 @@ define function parse-target-form
   let first = data[bpos];
   if (method-name = "CONNECT")
     if (~valid-authority?(data, bpos, epos, #t))
-      parse-error(400, "the target of a CONNECT request must be a host and port");
+      parse-error($status-bad-request,
+                  "the target of a CONNECT request must be a host and port");
     end;
     #"authority"
   elseif (first == as(<integer>, '/'))
     #"origin"
   elseif (first == as(<integer>, '*') & epos - bpos == 1)
     if (method-name ~= "OPTIONS")
-      parse-error(400, "the target \"*\" is only for OPTIONS requests");
+      parse-error($status-bad-request, "the target \"*\" is only for OPTIONS requests");
     end;
     #"asterisk"
   else
@@ -314,7 +317,7 @@ define function parse-target-form
           end
         end;
     if (~char-in-class?(first, $alpha-char) | data[scheme-epos] ~== $colon)
-      parse-error(400, "invalid target in request line");
+      parse-error($status-bad-request, "invalid target in request line");
     end;
     #"absolute"
   end
@@ -401,18 +404,19 @@ define function parse-field-lines
       skip-line-end(data, line-bpos)
     elseif (blank?(byte))
       if (~unfold? | fields.%count == 0)
-        parse-error(400, "header line starts with whitespace");
+        parse-error($status-bad-request, "header line starts with whitespace");
       end;
       loop(parse-continuation-line(fields, data, line-bpos, limits))
     else
       let name-epos = skip-class(data, line-bpos, $token-char);
       if (name-epos == line-bpos | data[name-epos] ~== $colon)
-        parse-error(400, "invalid header field name");
+        parse-error($status-bad-request, "invalid header field name");
       end;
       let (value-bpos, value-epos, next) = parse-field-value(data, name-epos + 1);
       check-field-size(line-bpos, value-epos, limits);
       if (fields.%count >= limits.%field-count)
-        parse-error(431, "message has more than %d header fields", limits.%field-count);
+        parse-error($status-request-header-fields-too-large,
+                    "message has more than %d header fields", limits.%field-count);
       end;
       add-field(fields, line-bpos, name-epos, value-bpos, value-epos);
       loop(next)
@@ -453,7 +457,8 @@ end function;
 define function check-field-size
     (bpos :: <integer>, epos :: <integer>, limits :: <http-limits>) => ()
   if (epos - bpos > limits.%field-bytes)
-    parse-error(431, "header field is longer than %d bytes", limits.%field-bytes);
+    parse-error($status-request-header-fields-too-large,
+                "header field is longer than %d bytes", limits.%field-bytes);
   end;
 end function;
 
@@ -482,13 +487,13 @@ define function check-host (head :: <request-head>) => ()
   let index = find-known-field(fields, $host-id, 0);
   if (index)
     if (find-known-field(fields, $host-id, index + 1))
-      parse-error(400, "request has more than one Host field");
+      parse-error($status-bad-request, "request has more than one Host field");
     end;
     let (bpos, epos) = field-value-bounds(fields, index);
     if (~valid-authority?(fields.%data, bpos, epos, #f))
-      parse-error(400, "invalid Host field");
+      parse-error($status-bad-request, "invalid Host field");
     end;
   elseif (head.%minor-version > 0)
-    parse-error(400, "request has no Host field");
+    parse-error($status-bad-request, "request has no Host field");
   end;
 end function;
