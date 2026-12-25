@@ -7,7 +7,8 @@ define constant <connection-phase>
            #"head",             // Reading or parsing the head of a request
            #"handling");        // Everything from then until the end of the response
 
-// Everything here is used by one thread at a time, except that stop-server looks at %phase.
+// Everything here is used by one thread at a time, except that stop-server looks at %phase. That
+// thread is a worker, unless the connection is waiting in the poller.
 define sealed class <connection> (<object>)
   constant slot %server :: <http-server>,
     required-init-keyword: server:;
@@ -19,6 +20,11 @@ define sealed class <connection> (<object>)
   constant slot %shard-number :: <integer>,
     required-init-keyword: shard-number:;
   slot %phase :: <connection-phase> = #"idle";
+  // While waiting for a request or the rest of its head, when to give up, in milliseconds, or #f
+  // to wait forever.
+  slot %deadline :: false-or(<integer>) = #f;
+  // Whether the poller has just said that there is input, or that the deadline has passed.
+  slot %polled? :: <boolean> = #f;
   // The request and response, and the buffers they use, are reused for each request.
   slot %request :: <request>;
   slot %response :: <response>;
@@ -44,17 +50,23 @@ define inline function unconsumed-bytes
   buffer.buffer-epos - buffer.buffer-bpos
 end function;
 
+// Make the whole buffer available if there is nothing in it.
+define inline function reset-if-empty (buffer :: <socket-buffer>) => ()
+  if (buffer.unconsumed-bytes == 0)
+    buffer.buffer-bpos := 0;
+    buffer.buffer-epos := 0;
+  end;
+end function;
+
 // Receive at least one byte into `buffer`. Returns 0 if the client has closed its end.
 define function receive-into
     (conn :: <connection>, buffer :: <socket-buffer>, timeout :: <timeout>)
  => (nbytes :: <integer>)
-  if (buffer.unconsumed-bytes == 0)
-    // Make the whole buffer available.
-    buffer.buffer-bpos := 0;
-    buffer.buffer-epos := 0;
-  end;
+  reset-if-empty(buffer);
   conn.%input-ok? := #f;
-  let nbytes = receive-bytes(conn.%socket.socket-descriptor, buffer: buffer, timeout: timeout);
+  let nbytes = try-receive(conn.%socket, buffer)
+                 | receive-bytes(conn.%socket.socket-descriptor,
+                                 buffer: buffer, timeout: timeout);
   conn.%input-ok? := #t;
   nbytes
 end function;
@@ -69,9 +81,12 @@ define function send-all
   conn.%output-ok? := #f;
   iterate loop (bpos :: <integer> = bpos)
     if (bpos < epos)
-      let next = min(epos, bpos + $maximum-send-bytes);
-      send-bytes(conn.%socket, bytes, start: bpos, end: next, timeout: timeout);
-      loop(next);
+      let limit = min(epos, bpos + $maximum-send-bytes);
+      let next = bpos + try-send(conn.%socket, bytes, bpos, limit);
+      if (next < limit)
+        send-bytes(conn.%socket, bytes, start: next, end: limit, timeout: timeout);
+      end;
+      loop(limit);
     end;
   end;
   conn.%output-ok? := #t;
@@ -81,84 +96,154 @@ end function;
 // --------------------------------------------------------------------------------
 // The request loop
 
-// Serve requests until the connection should be closed. The caller closes it.
-define function serve-connection (conn :: <connection>) => ()
+// What to do next with a connection.
+define constant <next-step>
+  = one-of(#"request",          // Handle the request, whose head has been received
+           #"wait",             // Give it to the poller until there is more input
+           #"close");
+
+define function prepare-connection (conn :: <connection>) => ()
   let sock = conn.%socket;
   if (instance?(sock, <tcp-client-socket>))
     // The last part of a response would otherwise be delayed until the client acknowledges
     // the part before it.
     socket-option(sock, $tcp-nodelay) := 1;
   end;
-  iterate loop ()
-    // The handler for errors is outside the loop over requests, so that establishing it isn't
-    // part of the cost of a request.
-    let err = block ()
-                serve-requests(conn);
-                #f
-              exception (err :: <error>)
-                err
-              end;
-    if (err & recover-from-error(conn, err))
-      loop();
-    end;
-  end;
-  if (conn.%linger?)
-    drain-before-close(conn);
-  end;
+  set-idle(conn);
 end function;
 
-define function serve-requests (conn :: <connection>) => ()
+define function set-idle (conn :: <connection>) => ()
+  conn.%phase := #"idle";
+  conn.%deadline := timeout-deadline(conn.%server.%idle-timeout);
+end function;
+
+define function timeout-deadline
+    (timeout :: <timeout>) => (deadline :: false-or(<integer>))
+  timeout & monotonic-milliseconds() + ceiling(timeout * 1000)
+end function;
+
+// Serve requests until the connection should be closed, or there is nothing to do until the client
+// sends more. The caller closes it, or gives it to the poller.
+define function serve-connection (conn :: <connection>) => (next :: <next-step>)
+  let next = iterate loop ()
+               // The handler for errors is outside the loop over requests, so that establishing it
+               // isn't part of the cost of a request.
+               let (next, err) = block ()
+                                   serve-requests(conn)
+                                 exception (err :: <error>)
+                                   values(#"close", err)
+                                 end;
+               if (err & recover-from-error(conn, err))
+                 set-idle(conn);
+                 loop()
+               else
+                 next
+               end
+             end;
+  if (next == #"close" & conn.%linger?)
+    drain-before-close(conn);
+  end;
+  next
+end function;
+
+define function serve-requests (conn :: <connection>) => (next :: <next-step>)
   iterate loop ()
-    if (read-request-head(conn))
+    let next = read-request-head(conn);
+    if (next == #"request")
       conn.%phase := #"handling";
       call-handler(conn.%server, conn.%request, conn.%response);
       if (finish-request(conn))
-        loop();
-      end;
-    end;
-  end;
+        set-idle(conn);
+        loop()
+      else
+        #"close"
+      end
+    else
+      next
+    end
+  end
 end function;
 
-// Returns #f if there isn't another request.
-define function read-request-head (conn :: <connection>) => (request? :: <boolean>)
+// How long a worker waits for input itself, in milliseconds. The next request from a busy client
+// often arrives sooner than this, and then using the poller would only take more time.
+define constant $brief-milliseconds :: <integer> = 10;
+
+// Continue to receive and parse the head of a request. If all of it can't be received now, this
+// returns #"wait", and should be called again when there is more.
+define function read-request-head (conn :: <connection>) => (next :: <next-step>)
   let server = conn.%server;
   let request = conn.%request;
   let head = request.%head;
   let buffer = conn.%socket.socket-input-buffer;
   local
-    method parse () => (parsed? :: <boolean>)
+    method parse () => (next :: <next-step>)
+      if (conn.%phase == #"idle")
+        conn.%phase := #"head";
+        // This is for the whole head, so a client can't hold a connection by sending it one byte
+        // at a time.
+        conn.%deadline := timeout-deadline(server.%head-timeout);
+      end;
       let next = parse-head(head, buffer.buffer-data, buffer.buffer-bpos, buffer.buffer-epos);
       if (next)
         buffer.buffer-bpos := next;
         reset-request(request);
         reset-response(conn.%response);
-        #t
+        #"request"
+      else
+        receive()
       end
     end,
-    // The deadline is for the whole head, so a client can't hold a connection by sending it
-    // one byte at a time.
-    method read-rest (deadline :: false-or(<integer>)) => (request? :: <boolean>)
-      let timeout = deadline & max(0, deadline - monotonic-milliseconds()) / 1000.0d0;
-      receive-into(conn, buffer, timeout) > 0
-        & (parse() | read-rest(deadline))
+    method receive () => (next :: <next-step>)
+      if (conn.%phase == #"idle" & server.%stopping?)
+        // stop-server sets %stopping? and then looks for idle connections, repeatedly.
+        #"close"
+      else
+        let nbytes = receive-briefly(conn, buffer);
+        if (nbytes)
+          if (nbytes > 0) parse() else #"close" end
+        elseif (~conn.%deadline | monotonic-milliseconds() < conn.%deadline)
+          #"wait"
+        elseif (conn.%phase == #"idle")
+          #"close"
+        else
+          error(make(<socket-timeout-error>,
+                     format-string: "the head of a request took too long"));
+        end
+      end
     end;
   // There may already be data here if the client doesn't wait for each response.
-  let data?
-    = buffer.unconsumed-bytes > 0
-        | begin
-            conn.%phase := #"idle";
-            // stop-server sets %stopping? and then looks for idle connections, repeatedly.
-            ~server.%stopping?
-              & receive-into(conn, buffer, server.%idle-timeout) > 0
-          end;
-  if (data?)
-    conn.%phase := #"head";
+  if (conn.%phase == #"idle" & buffer.unconsumed-bytes > 0)
     parse()
-      | begin
-          let timeout = server.%head-timeout;
-          read-rest(timeout & monotonic-milliseconds() + ceiling(timeout * 1000))
-        end
+  else
+    receive()
   end
+end function;
+
+// Like receive-into, but wait only briefly, and not at all if other connections need a worker.
+// Returns #f if nothing has arrived.
+define function receive-briefly
+    (conn :: <connection>, buffer :: <socket-buffer>) => (nbytes :: false-or(<integer>))
+  let polled? = conn.%polled?;
+  conn.%polled? := #f;
+  reset-if-empty(buffer);
+  // On a busy connection this is the only system call needed to receive a request.
+  try-receive(conn.%socket, buffer)
+    | begin
+        let deadline = conn.%deadline;
+        let milliseconds
+          = if (polled? | work-waiting?(conn.%server.%workers))
+              0
+            elseif (deadline)
+              max(0, min($brief-milliseconds, deadline - monotonic-milliseconds()))
+            else
+              $brief-milliseconds
+            end;
+        // If the poller said there was input there may be an error, or no space in the buffer.
+        // receive-into deals with both.
+        (polled? | milliseconds > 0)
+          & wait-for-socket(conn.%socket.socket-descriptor, timeout: milliseconds / 1000.0d0)
+          & receive-into(conn, buffer, 0)
+      end
 end function;
 
 // Send what remains of the response and skip what remains of the request. Returns true if the

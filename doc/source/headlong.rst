@@ -58,6 +58,8 @@ configuration file.
 
    * - Key
      - Value
+   * - ``workers``
+     - The most threads to use for handling requests. The default is 100.
    * - ``log-level``
      - What to write to standard error: ``"trace"``, ``"debug"``, ``"info"``, ``"warning"`` or
        ``"error"``. The default is ``"info"``.

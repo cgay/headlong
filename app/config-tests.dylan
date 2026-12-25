@@ -15,10 +15,11 @@ define constant $listener-lines :: <string> = "[[listener]]\naddress = '127.0.0.
 define test test-load-config ()
   write-test-file("site/index.html", contents: "x");
   write-test-file("site/start.html", contents: "x");
-  // This is the example in complete-plan.md, except for the directory and "workers", with all the
-  // other keys added.
+  // This is the example in complete-plan.md, except for the directory, with all the other keys
+  // added.
   let config
     = load-config(write-config("[server]",
+                               "workers = 32",
                                "log-level = \"warning\"",
                                "access-log = \"access.log\"",
                                "access-log-format = \"common\"",
@@ -105,6 +106,9 @@ define test test-invalid-config ()
                     list(concatenate($listener-lines, host,
                                      "[server]\naccess-log-format = 'common'"),
                          ":10:1: \"access-log-format\" needs \"access-log\""),
+                    list(concatenate($listener-lines, host, "[server]\nworkers = 0"),
+                         ":10:1: \"workers\" in [server] must be an integer that is at"
+                           " least 1"),
                     list(concatenate($listener-lines, host, "[limits]\nmax-connections = 0"),
                          ":10:1: \"max-connections\" in [limits] must be an integer that is at"
                            " least 1")))

@@ -12,4 +12,6 @@ Files: library
        forms
        static-files
        workers
+       poller
        server
+C-source-files: poller-support.c

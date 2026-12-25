@@ -23,6 +23,9 @@ define test test-invalid-options ()
   assert-signals(<http-server-error>,
                  make(<http-server>, listeners: #(), maximum-connections: 0),
                  "maximum of 0 connections is an error");
+  assert-signals(<http-server-error>,
+                 make(<http-server>, listeners: #(), workers: 0),
+                 "0 workers is an error");
 end test;
 
 define test test-several-listeners ()
@@ -81,6 +84,66 @@ define test test-concurrent-connections ()
        do(join-thread, threads);
      end);
   assert-equal(nthreads * 100, reduce1(\+, counts));
+end test;
+
+// Connections that are waiting for the client don't use a worker, even in the middle of a head.
+define test test-more-connections-than-workers ()
+  call-with-server
+    (add-hello,
+     method (port)
+       let text = request-text("GET /hello");
+       let socks = map(method (i) connect-to(port) end, range(from: 0, below: 50));
+       block ()
+         for (i from 0 below 3)
+           for (sock in socks)
+             send-bytes(sock, text, end: 10);
+           end;
+           // Longer than a worker waits for input itself.
+           sleep(0.05);
+           for (sock in socks)
+             send-bytes(sock, text, start: 10);
+           end;
+           assert-true(every?(method (sock)
+                                receive-reply(sock).reply-body = "Hello, world!"
+                              end,
+                              socks));
+         end;
+       cleanup
+         do(close, socks);
+       end;
+     end,
+     workers: 2);
+end test;
+
+// A request waits if all the workers are busy.
+define test test-one-worker ()
+  let running = 0;
+  let most = 0;
+  call-with-server
+    (method (server)
+       add-route(server, "/slow",
+                 method (request, response)
+                   // With one worker there's no need for a lock.
+                   running := running + 1;
+                   most := max(most, running);
+                   sleep(0.05);
+                   running := running - 1;
+                   write(response, "done");
+                 end);
+     end,
+     method (port)
+       with-socket (sock1 = connect-to(port), sock2 = connect-to(port), sock3 = connect-to(port))
+         let socks = list(sock1, sock2, sock3);
+         for (sock in socks)
+           send-bytes(sock, request-text("GET /slow"));
+         end;
+         for (sock in socks)
+           assert-equal("done", receive-reply(sock).reply-body);
+         end;
+       end;
+     end,
+     workers: 1);
+  assert-equal(1, most);
 end test;
 
 define test test-maximum-connections ()

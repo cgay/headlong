@@ -1,6 +1,7 @@
 Module: dylan-user
 
 define library http-server
+  use c-ffi;
   use collections;
   use common-dylan;
   use http-shared;
@@ -100,8 +101,11 @@ end module;
 
 // The implementation. Names exported from here are only for use by the test suite.
 define module http-server-internals
+  use byte-storage,
+    import: { byte-storage-address, \with-object-byte-storage };
   use byte-vector,
     import: { <byte>, copy-bytes };
+  use c-ffi;
   use common-dylan;
   use date,
     import: { date-day, date-hours, date-microseconds, date-minutes, date-month, date-seconds,
