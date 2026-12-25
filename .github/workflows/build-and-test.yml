@@ -45,6 +45,9 @@ jobs:
       - name: Run test suites
         run: tools/run-tests.sh
 
+      - name: Test the headlong program
+        run: tools/test-headlong.py
+
       - name: Get the TOML project's conformance tests
         uses: actions/checkout@v4
         with:
