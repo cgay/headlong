@@ -84,15 +84,15 @@ x86_64, so run the suite once on aarch64 Linux.
 
 ### 3.2 Additions, in the order they are needed
 
-Only the first, a small change, is needed for the minimal server. The clock, waking `accept` and
-the poller are needed for function. The others should be justified by a benchmark.
+None is needed for the minimal server. Waking `accept` and the poller are needed for function. The
+others should be justified by a benchmark.
 
 | Addition                         | Why                                                      |
 |----------------------------------|----------------------------------------------------------|
-| Export the monotonic clock       | Deadlines that cover several calls. Needed from milestone 3. |
 | A way to wake a blocked `accept` | Graceful stop. Closing a descriptor in one thread does not reliably wake another thread that is waiting on it. Until then, use `accept` with a short timeout. |
 | Skip `poll` when it isn't needed | See 3.3.                                                 |
 | An input buffer argument for `accept` | It allocates and zero-fills a new 4 KB buffer for every connection, so buffers cannot be reused. |
+| Pause if `send` fails after `poll` says it's ready | Happens when Linux is short of socket memory, and is now a busy loop. See `benchmarks/results/2026-12-24-baseline.md`. |
 | `epoll` and `kqueue`             | The poller for idle connections. `wait-for-socket` takes one socket; `c-poll` can take many, but its cost grows with their number. |
 | `accept4`                        | Saves two `fcntl` calls per connection. Not on macOS.    |
 | Peer address formatted on demand | `accept` builds the address string every time, even if nothing logs it. |
@@ -241,9 +241,9 @@ all dates and times, not the `date` module in Open Dylan's `system` library.
   in one function in the static file code; nothing else should see a `<date>`.
 - **The `logging` library** uses `date` internally. That does not affect our code, but the
   access log formats its own timestamps with `time`.
-- **Elapsed time and deadlines** need a monotonic clock, which `time` does not have. The sockets
-  library has one, but does not export it. Export it there, for deadlines that cover several
-  calls, such as reading a whole request.
+- **Elapsed time and deadlines** need a monotonic clock, for deadlines that cover several calls,
+  such as reading a whole request. **Decided:** it will be added to `time`. Until then the server
+  has a small private one, in `server/clock.dylan`.
 - **TOML dates and times** with an offset become `<time>`. TOML also has local dates and times
   with no offset, which `time` has no classes for; the `toml` library defines small ones.
 
@@ -509,7 +509,7 @@ that runs.
 | 10 | HTTP/2             | 9          | Large  | `h2spec` passes; client and server negotiate it |
 
 Milestones 1 and 6 can proceed alongside 2 and 3, and 5 alongside 4. From milestone 1,
-milestone 3 needs only the monotonic clock, and 4 only the clean stop.
+milestone 3 needs nothing, and 4 only the clean stop.
 
 ### First tasks
 

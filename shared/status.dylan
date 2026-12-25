@@ -76,3 +76,9 @@ define enum http-status ()
   $status-loop-detected                   = 508 "Loop Detected";
   $status-network-authentication-required = 511 "Network Authentication Required";
 end enum;
+
+// Return the reason phrase for a status code, or #f if it isn't a known one.
+define function status-reason
+    (status :: <integer>) => (reason :: false-or(<byte-string>))
+  http-status-to-name(status)
+end function;
