@@ -29,3 +29,16 @@ define function parse-error
              format-string: format-string,
              format-arguments: format-arguments))
 end function;
+
+// Something in a message is invalid, but the message as a whole was received correctly, so the
+// connection can still be used. For example, a form has an invalid escape.
+define sealed class <http-value-error> (<http-error>)
+end class;
+
+// As for parse-error, messages must not include data from the peer.
+define function value-error
+    (format-string :: <string>, #rest format-arguments) => (will-never-return :: <bottom>)
+  error(make(<http-value-error>,
+             format-string: format-string,
+             format-arguments: format-arguments))
+end function;

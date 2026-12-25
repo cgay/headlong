@@ -63,6 +63,11 @@ define inline function char-in-class?
   logand(classes, class) ~== 0
 end function;
 
+// Whether a character may be in a token, such as the name of a field.
+define function token-character? (char :: <byte-character>) => (token? :: <boolean>)
+  char-in-class?(as(<integer>, char), $token-char)
+end function;
+
 define inline function blank?
     (byte :: <byte>) => (blank? :: <boolean>)
   byte == $space | byte == $tab
