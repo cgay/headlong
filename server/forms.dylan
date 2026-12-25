@@ -30,11 +30,11 @@ end function;
 // an error if there's more than `limit` bytes.
 define function read-whole-body
     (message :: <object>, buffer :: <byte-buffer>, limit :: <integer>) => ()
-  buffer.%count := 0;
+  buffer.byte-buffer-count := 0;
   iterate loop ()
     let (data, bpos, epos) = read-body-bytes(message);
     if (bpos < epos)
-      if (buffer.%count + epos - bpos > limit)
+      if (buffer.byte-buffer-count + epos - bpos > limit)
         form-too-large();
       end;
       put-bytes(buffer, data, bpos, epos);
@@ -47,12 +47,6 @@ define function form-too-large () => (will-never-return :: <bottom>)
   http-status-error($status-content-too-large, "the form is too large")
 end function;
 
-define function buffer-string (buffer :: <byte-buffer>) => (string :: <byte-string>)
-  let string = make(<byte-string>, size: buffer.%count, fill: ' ');
-  copy-bytes(string, 0, buffer.%bytes, 0, buffer.%count);
-  string
-end function;
-
 // Read a whole form. The limit is for the names and values together, to prevent a client from
 // using up all the memory.
 define function request-form
@@ -63,7 +57,7 @@ define function request-form
   let buffer = make(<byte-buffer>);
   if (content-type = "application/x-www-form-urlencoded")
     read-whole-body(request, buffer, maximum-bytes);
-    values(with-valid-values parse-urlencoded-form(buffer.buffer-string) end, files)
+    values(with-valid-values parse-urlencoded-form(byte-buffer-string(buffer)) end, files)
   else
     let parameters = make(<parameters>);
     let remaining = maximum-bytes;
@@ -76,10 +70,10 @@ define function request-form
                       form-too-large();
                     end;
                     read-whole-body(part, buffer, remaining);
-                    remaining := remaining - buffer.%count;
+                    remaining := remaining - buffer.byte-buffer-count;
                     if (filename)
-                      let contents = make(<byte-vector>, size: buffer.%count, fill: 0);
-                      copy-bytes(contents, 0, buffer.%bytes, 0, buffer.%count);
+                      let contents
+                        = copy-sequence(buffer.byte-buffer-bytes, end: buffer.byte-buffer-count);
                       add!(files,
                            make(<form-file>,
                                 name: name,
@@ -87,7 +81,7 @@ define function request-form
                                 content-type: part.form-part-content-type,
                                 contents: contents));
                     else
-                      add-parameter(parameters, name, buffer.buffer-string);
+                      add-parameter(parameters, name, byte-buffer-string(buffer));
                     end;
                   end,
                   request);

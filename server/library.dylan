@@ -125,13 +125,11 @@ define module http-server-internals
   use http-server;
 
   export
-    <byte-buffer>, %bytes, %count,
     $shard-byte-limit,
     content-type-for-file,
     html-escape,
     log-date,
     monotonic-milliseconds,
     parse-listener,
-    put-escaped,
-    put-integer;
+    put-escaped;
 end module;

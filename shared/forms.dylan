@@ -27,6 +27,22 @@ define function parse-urlencoded-form
   parameters
 end function;
 
+// Return a string that parse-urlencoded-form would parse to the same thing.
+define function format-urlencoded-form
+    (parameters :: <parameters>) => (string :: <byte-string>)
+  let parts = make(<stretchy-vector>);
+  do-parameters(method (name :: <byte-string>, value :: <byte-string>)
+                  if (~empty?(parts))
+                    add!(parts, "&");
+                  end;
+                  add!(parts, percent-encode(name));
+                  add!(parts, "=");
+                  add!(parts, percent-encode(value));
+                end,
+                parameters);
+  apply(concatenate, "", parts)
+end function;
+
 
 // --------------------------------------------------------------------------------
 // Multipart forms (RFC 7578, and RFC 2046, section 5.1)

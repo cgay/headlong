@@ -5,6 +5,7 @@ Files: library
        errors
        limits
        characters
+       byte-buffer
        methods
        headers
        parser
