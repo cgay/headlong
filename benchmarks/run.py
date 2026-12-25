@@ -100,9 +100,10 @@ def main():
     parser.add_argument("--connections", type=int, nargs="*", default=[1, 64, 1000])
     options = parser.parse_args()
 
-    # Each connection needs a descriptor in the server and in the load generator.
+    # Each connection needs a descriptor in the server and in the load generator, and the server
+    # needs another for each file that it's sending.
     _, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    wanted = max(options.connections) + 100
+    wanted = 2 * max(options.connections) + 100
     if hard != resource.RLIM_INFINITY:
         wanted = min(wanted, hard)
     resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
