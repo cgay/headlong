@@ -697,6 +697,14 @@ Assembling messages
    :parameter buffer: An instance of :class:`<byte-buffer>`.
    :value string: A new :drm:`<byte-string>`.
 
+.. function:: put-byte
+
+   Adds one byte to a buffer.
+
+   :signature: put-byte *buffer* *byte* => ()
+   :parameter buffer: An instance of :class:`<byte-buffer>`.
+   :parameter byte: An :drm:`<integer>` from 0 to 255.
+
 .. function:: put-bytes
 
    Adds part of a sequence of bytes to a buffer.

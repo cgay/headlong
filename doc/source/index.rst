@@ -11,6 +11,7 @@ HTTP/2.
    http-server
    http-client
    http-shared
+   http2
    conformance
    toml
    headlong

@@ -8,6 +8,7 @@ libraries are implemented, except for HTTPS and HTTP/2. See [complete-plan.md](c
 | `shared`  | `http-shared` | Code shared by the client and server           |
 | `server`  | `http-server` | Server library                                 |
 | `client`  | `http-client` | Client library                                 |
+| `http2`   | `http2`       | Header compression for HTTP/2; not used by the client or server yet |
 | `toml`    | `toml`        | TOML parser (will be moved to its own library) |
 | `app`     | `headlong`    | Command line server, configured by a TOML file |
 

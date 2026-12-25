@@ -38,6 +38,15 @@ define function ensure-space (buffer :: <byte-buffer>, nbytes :: <integer>) => (
   end;
 end function;
 
+define inline function put-byte (buffer :: <byte-buffer>, byte :: <integer>) => ()
+  let count = buffer.%count;
+  if (count == buffer.%bytes.size)
+    ensure-space(buffer, 1);
+  end;
+  buffer.%bytes[count] := byte;
+  buffer.%count := count + 1;
+end function;
+
 define function put-bytes
     (buffer :: <byte-buffer>, bytes :: <bytes>, bpos :: <integer>, epos :: <integer>) => ()
   let nbytes = epos - bpos;
