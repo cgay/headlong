@@ -211,3 +211,60 @@ define test test-status-without-body ()
        end);
   end;
 end test;
+
+define test test-repeated-response-header ()
+  let reply = reply-from(method (request, response)
+                           add-response-cookie(response, "a", "1", path: "/");
+                           add-response-cookie(response, "b", "2", http-only?: #f,
+                                               same-site: #f);
+                         end);
+  assert-equal("a=1; Path=/; HttpOnly; SameSite=Lax\nb=2", reply-header(reply, "set-cookie"));
+end test;
+
+define test test-send-redirect ()
+  let reply = reply-from(method (request, response) send-redirect(response, "/a?b") end);
+  assert-equal($status-found, reply.reply-status);
+  assert-equal("/a?b", reply-header(reply, "location"));
+  assert-equal("0", reply-header(reply, "content-length"));
+  let reply = reply-from(method (request, response)
+                           send-redirect(response, "/", status: $status-see-other);
+                         end);
+  assert-equal($status-see-other, reply.reply-status);
+  let classes = make(<stretchy-vector>);
+  reply-from(method (request, response)
+               for (fn in list(method () send-redirect(response, "/", status: $status-ok) end,
+                               method () send-redirect(response, "/\r\nA: b") end))
+                 add!(classes, error-class(fn));
+               end;
+             end);
+  assert-equal(list(<http-server-error>, <http-server-error>), as(<list>, classes),
+               "invalid redirects are errors");
+end test;
+
+define test test-http-status-error ()
+  let log = make(<string-log-target>);
+  call-with-server
+    (method (server)
+       add-hello(server);
+       add-route(server, "/error",
+                 method (request, response)
+                   response-header(response, "X-A") := "b";
+                   http-status-error($status-conflict, "it's %s", "taken");
+                 end);
+     end,
+     method (port)
+       with-socket (sock = connect-to(port))
+         send-bytes(sock, request-text("GET /error"));
+         let reply = receive-reply(sock);
+         assert-equal($status-conflict, reply.reply-status);
+         assert-equal("409 Conflict\nit's taken\n", reply.reply-body);
+         assert-false(reply-header(reply, "x-a"));
+         send-bytes(sock, request-text("GET /hello"));
+         assert-equal("Hello, world!", receive-reply(sock).reply-body);
+       end;
+     end,
+     log: make(<log>, name: "test-http-status-error", targets: list(log), additive?: #f));
+  assert-equal("", log.logged-text, "it isn't logged as an error in the handler");
+  assert-signals(<http-server-error>, http-status-error($status-ok, "ok"),
+                 "status that isn't an error is an error");
+end test;

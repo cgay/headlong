@@ -1,8 +1,8 @@
 The http-shared library
 =======================
 
-Code shared by the client and server libraries: the HTTP/1.1 parser. Most programs don't need
-to use this library directly.
+Code shared by the client and server libraries: the HTTP/1.1 parser, and functions for parsing the
+values of header fields, cookies and forms. Most programs need only the status codes.
 
 .. current-library:: http-shared
 .. current-module:: http-shared
@@ -339,6 +339,276 @@ Limits
    :keyword body-bytes: The length of a body, after decoding any chunks. The default is :drm:`#f`,
      which means there is no limit.
 
+Header field values
+-------------------
+
+.. function:: http-date
+
+   Formats a time for a field such as ``Last-Modified``.
+
+   :signature: http-date *time* => *date*
+   :parameter time: An instance of ``<time>``, from the ``time`` library.
+   :value date: A :drm:`<byte-string>`, such as ``"Sun, 06 Nov 1994 08:49:37 GMT"``.
+
+.. function:: parse-http-date
+
+   Parses a date in the format returned by :func:`http-date`, or in either of the obsolete formats in
+   RFC 9110, section 5.6.7.
+
+   :signature: parse-http-date *date* => *time*
+   :parameter date: A :drm:`<byte-string>`.
+   :value time: An instance of ``<time>``, or :drm:`#f` if the date is invalid.
+
+.. function:: parse-parameterized-value
+
+   Parses a value that is followed by parameters, such as that of ``Content-Type``.
+
+   :signature: parse-parameterized-value *string* => *value* *parameters*
+   :parameter string: A :drm:`<byte-string>`, such as ``"Text/HTML; charset=utf-8"``.
+   :value value: The value in lowercase, such as ``"text/html"``.
+   :value parameters: An instance of :class:`<parameters>`. The names are in lowercase, and quotes
+     have been removed from the values.
+
+.. function:: best-media-type
+
+   Chooses the media type that a client wants most (RFC 9110, section 12.5.1).
+
+   :signature: best-media-type *accept* *available* => *media-type*
+   :parameter accept: The value of the ``Accept`` field, or :drm:`#f` if there isn't one.
+   :parameter available: A :drm:`<sequence>` of media types, as strings, with the preferred one
+     first.
+   :value media-type: A member of ``available``, or :drm:`#f` if none is acceptable.
+
+.. function:: media-type-quality
+
+   Returns how much a client wants a media type.
+
+   :signature: media-type-quality *accept* *media-type* => *quality*
+   :parameter accept: The value of the ``Accept`` field.
+   :parameter media-type: A :drm:`<byte-string>`.
+   :value quality: An :drm:`<integer>` from 0, for a type that isn't acceptable, to 1000.
+
+.. function:: etag-matches?
+
+   Whether an entity tag is in the value of an ``If-Match``, ``If-None-Match`` or ``If-Range`` field.
+
+   :signature: etag-matches? *field-value* *etag* #key *weak?* => *matches?*
+   :parameter field-value: A :drm:`<byte-string>`: a list of entity tags, or ``"*"``, which matches
+     any.
+   :parameter etag: The current entity tag, including its quotes.
+   :parameter #key weak?: Whether to use the weak comparison, as ``If-None-Match`` requires. The
+     default is :drm:`#f`.
+   :value matches?: A :drm:`<boolean>`.
+
+.. function:: parse-byte-range
+
+   Parses the value of a ``Range`` field.
+
+   :signature: parse-byte-range *field-value* *total* => *kind* *bpos* *epos*
+   :parameter field-value: A :drm:`<byte-string>`, such as ``"bytes=0-499"``.
+   :parameter total: The size of the whole content.
+   :value kind: ``#"part"``, ``#"unsatisfiable"`` if the content doesn't have any of the range, or
+     ``#"whole"`` if the field must be ignored. The last includes a request for more than one range.
+   :value bpos: The index of the first byte.
+   :value epos: The index after the last byte.
+
+.. function:: token-character?
+
+   Whether a character may be in a token, such as a method or the name of a field.
+
+   :signature: token-character? *char* => *token?*
+   :parameter char: A ``<byte-character>``.
+   :value token?: A :drm:`<boolean>`.
+
+Parameters
+----------
+
+.. class:: <parameters>
+   :sealed:
+
+   Named strings, such as those in a query, a form or cookies.
+
+   :superclasses: :drm:`<object>`
+
+   They are in the order received. There may be more than one with the same name. Names are
+   case-sensitive. The functions :drm:`size` and :drm:`empty?` can be used.
+
+.. function:: parameter-value
+
+   Returns the first value with a given name.
+
+   :signature: parameter-value *parameters* *name* => *value*
+   :parameter parameters: An instance of :class:`<parameters>`.
+   :parameter name: A :drm:`<byte-string>`.
+   :value value: A :drm:`<byte-string>`, or :drm:`#f` if there isn't one.
+
+.. function:: parameter-values
+
+   Returns all the values with a given name.
+
+   :signature: parameter-values *parameters* *name* => *values*
+   :parameter parameters: An instance of :class:`<parameters>`.
+   :parameter name: A :drm:`<byte-string>`.
+   :value values: A :drm:`<sequence>` of strings.
+
+.. function:: do-parameters
+
+   Calls a function with each name and value.
+
+   :signature: do-parameters *function* *parameters* => ()
+   :parameter function: A :drm:`<function>` of two arguments.
+   :parameter parameters: An instance of :class:`<parameters>`.
+
+.. function:: add-parameter
+
+   Adds a value, without replacing any others that have the same name.
+
+   :signature: add-parameter *parameters* *name* *value* => ()
+   :parameter parameters: An instance of :class:`<parameters>`.
+   :parameter name: A :drm:`<byte-string>`.
+   :parameter value: A :drm:`<byte-string>`.
+
+Percent-encoding
+----------------
+
+.. function:: percent-encode
+
+   Escapes a string for use in a URL.
+
+   :signature: percent-encode *string* #key *safe* => *encoded*
+   :parameter string: A :drm:`<byte-string>`.
+   :parameter #key safe: A :drm:`<byte-string>` of characters not to escape, in addition to letters,
+     digits and ``-._~``. The default is empty, which is right for one segment of a path or one name
+     or value in a query.
+   :value encoded: A :drm:`<byte-string>`.
+
+.. function:: percent-decode
+
+   Replaces each ``%`` escape with the byte that it stands for.
+
+   :signature: percent-decode *string* #key *start* *end* *plus?* => *decoded*
+   :parameter string: A :drm:`<byte-string>`.
+   :parameter #key start: The index at which to start. The default is 0.
+   :parameter #key end: The index at which to stop. The default is the size of the string.
+   :parameter #key plus?: Whether to replace ``+`` with a space, as in a form. The default is
+     :drm:`#f`.
+   :value decoded: A :drm:`<byte-string>`.
+
+   Signals :class:`<http-value-error>` if there is an invalid escape.
+
+Cookies
+-------
+
+.. function:: parse-cookies
+
+   Parses the value of a ``Cookie`` field.
+
+   :signature: parse-cookies *field-value* #key *parameters* => *parameters*
+   :parameter field-value: A :drm:`<byte-string>`.
+   :parameter #key parameters: An instance of :class:`<parameters>` to add to. The default is a new
+     one.
+   :value parameters: An instance of :class:`<parameters>`.
+
+.. function:: format-cookie
+
+   Makes the value of a ``Set-Cookie`` field.
+
+   :signature: format-cookie *name* *value* #key *path* *domain* *max-age* *expires* *secure?* *http-only?* *same-site* => *field-value*
+   :parameter name: A :drm:`<byte-string>`.
+   :parameter value: A :drm:`<byte-string>`. It can't have spaces, control characters, characters that
+     aren't ASCII, or any of ``",;\``. Use :func:`percent-encode` if it might.
+   :parameter #key path: The start of the paths for which the client is to send the cookie. The
+     default is the directory of the path of the request.
+   :parameter #key domain: The client is to send the cookie to this host and all its subdomains. The
+     default is only the host that the request was for.
+   :parameter #key max-age: How many seconds the client is to keep the cookie. If this and
+     ``expires`` are :drm:`#f`, the default, that is until the browser is closed. 0 deletes it.
+   :parameter #key expires: The ``<time>`` until which the client is to keep the cookie.
+   :parameter #key secure?: Whether to send it only over HTTPS. The default is :drm:`#f`.
+   :parameter #key http-only?: Whether to hide it from scripts. The default is :drm:`#t`.
+   :parameter #key same-site: When to send it with requests that are made by other sites:
+     ``#"strict"`` for never, ``#"lax"`` for only when the user follows a link, ``#"none"`` for
+     always, or :drm:`#f` to let the client decide. The default is ``#"lax"``.
+   :value field-value: A :drm:`<byte-string>`.
+
+   Signals :class:`<http-error>` if any of the arguments is invalid.
+
+Forms
+-----
+
+.. function:: parse-urlencoded-form
+
+   Parses a query, or a body of type ``application/x-www-form-urlencoded``.
+
+   :signature: parse-urlencoded-form *string* #key *parameters* => *parameters*
+   :parameter string: A :drm:`<byte-string>`.
+   :parameter #key parameters: An instance of :class:`<parameters>` to add to. The default is a new
+     one.
+   :value parameters: An instance of :class:`<parameters>`.
+
+   Signals :class:`<http-value-error>` if there is an invalid ``%`` escape.
+
+.. class:: <multipart-reader>
+   :sealed:
+
+   Reads the parts of a ``multipart/form-data`` body. Use :func:`make-multipart-reader` to make one.
+
+   :superclasses: :drm:`<object>`
+
+.. function:: make-multipart-reader
+
+   Returns a reader for the body of a message.
+
+   :signature: make-multipart-reader *message* *content-type* => *reader*
+   :parameter message: Any object for which there is a method on :func:`read-body-bytes`.
+   :parameter content-type: The value of the ``Content-Type`` field of the message.
+   :value reader: An instance of :class:`<multipart-reader>`.
+
+   Signals :class:`<http-value-error>` if the content type doesn't have a valid boundary.
+
+.. function:: next-form-part
+
+   Returns the next part of a form, after skipping anything that hasn't been read of the one before.
+
+   :signature: next-form-part *reader* => *part*
+   :parameter reader: An instance of :class:`<multipart-reader>`.
+   :value part: An instance of :class:`<form-part>`, or :drm:`#f` if there are no more.
+
+   Signals :class:`<http-value-error>` if the body is invalid.
+
+.. class:: <form-part>
+   :sealed:
+
+   One field of a form. Its contents can be read with :func:`read-body-bytes`, until the next part is
+   asked for.
+
+   :superclasses: :drm:`<object>`
+
+.. function:: form-part-name
+
+   Returns the name of a form field.
+
+   :signature: form-part-name *part* => *name*
+   :parameter part: An instance of :class:`<form-part>`.
+   :value name: A :drm:`<byte-string>`.
+
+.. function:: form-part-filename
+
+   Returns the name that a file has on the client.
+
+   :signature: form-part-filename *part* => *filename*
+   :parameter part: An instance of :class:`<form-part>`.
+   :value filename: A :drm:`<byte-string>`, or :drm:`#f` if the part isn't a file. Don't use this as
+     the name of a file on the server, because the client can send anything.
+
+.. function:: form-part-content-type
+
+   Returns the content type of a part.
+
+   :signature: form-part-content-type *part* => *content-type*
+   :parameter part: An instance of :class:`<form-part>`.
+   :value content-type: A :drm:`<byte-string>`. It is ``"text/plain"`` if the part doesn't say.
+
 Status codes
 ------------
 
@@ -571,3 +841,11 @@ Errors
    :value status: ``$status-bad-request``, ``$status-content-too-large``,
      ``$status-uri-too-long``, ``$status-request-header-fields-too-large``,
      ``$status-not-implemented``, or ``$status-http-version-not-supported``.
+
+.. class:: <http-value-error>
+   :sealed:
+
+   Signalled when something in a message is invalid, but the message as a whole was received
+   correctly. The connection can still be used.
+
+   :superclasses: :class:`<http-error>`
