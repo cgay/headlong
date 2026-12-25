@@ -54,6 +54,36 @@ define test test-header-lookup ()
   assert-false(find-header-field(fields, "Accept", start: 3));
 end test;
 
+define test test-copy-header-fields ()
+  let data = to-bytes(concatenate(lines("GET / HTTP/1.1", "Host: a", "X: 1", "Y:", "x: 2"),
+                                  "\r\n"));
+  let head = make(<request-head>);
+  parse-head(head, data, 0, data.size - 1);
+  let copy = copy-header-fields(head.message-head-fields);
+  for (i from 0 below data.size)
+    data[i] := 0;
+  end;
+  assert-equal(4, copy.size);
+  assert-equal("a", header-value(copy, "Host"));
+  assert-equal("1, 2", header-value(copy, "X"));
+  assert-equal("", header-value(copy, "Y"));
+  assert-equal("Host", header-field-name(copy, 0));
+  assert-true(copy-header-fields(make(<header-fields>)).empty?);
+end test;
+
+define test test-valid-header ()
+  assert-true(valid-header-name?("X-Test_1"));
+  for (name in #("", "A B", "A:", "A\r\nB", "\<e9>"))
+    assert-false(valid-header-name?(name), "%=", name);
+  end;
+  for (value in #("", "a b", "a\tb", "\<e9>"))
+    assert-true(valid-header-value?(value), "%=", value);
+  end;
+  for (value in #("a\r\nB: c", "a\n", "a\r", "\0", "\<7f>"))
+    assert-false(valid-header-value?(value), "%=", value);
+  end;
+end test;
+
 define test test-header-has-token ()
   let fields = parse-fields("Connection: close , Upgrade", "A: closed", "connection: X", "B:");
   for (token in #("close", "CLOSE", "upgrade", "x"))

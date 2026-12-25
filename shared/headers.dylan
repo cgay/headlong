@@ -183,6 +183,46 @@ define function set-field-value-bounds
   positions[index * $field-stride + 4] := epos;
 end function;
 
+// Return a copy that has its own data, so that it stays valid when the message's buffer is used
+// for something else.
+define function copy-header-fields (fields :: <header-fields>) => (copy :: <header-fields>)
+  let copy = make(<header-fields>);
+  let count = fields.%count;
+  if (count > 0)
+    // Values are after their names, and fields are in the order received.
+    let bpos = field-name-bounds(fields, 0);
+    let (_, epos) = field-value-bounds(fields, count - 1);
+    let old :: <simple-object-vector> = fields.%positions;
+    let new :: <simple-object-vector>
+      = make(<simple-object-vector>, size: count * $field-stride, fill: 0);
+    for (i :: <integer> from 0 below new.size)
+      let position :: <integer> = old[i];
+      new[i] := if (modulo(i, $field-stride) == 0) position else position - bpos end;
+    end;
+    copy.%data := copy-sequence(fields.%data, start: bpos, end: epos);
+    copy.%positions := new;
+    copy.%count := count;
+  end;
+  copy
+end function;
+
+
+// --------------------------------------------------------------------------------
+// Checking fields before they're sent
+
+define function valid-header-name? (name :: <byte-string>) => (valid? :: <boolean>)
+  ~empty?(name) & every?(token-character?, name)
+end function;
+
+// If a line end were allowed, whoever supplied part of a value could add other fields, or a whole
+// message.
+define function valid-header-value? (value :: <byte-string>) => (valid? :: <boolean>)
+  every?(method (char :: <byte-character>)
+           char-in-class?(as(<integer>, char), $field-char)
+         end,
+         value)
+end function;
+
 
 // --------------------------------------------------------------------------------
 // Lookup

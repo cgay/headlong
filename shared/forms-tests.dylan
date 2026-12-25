@@ -11,6 +11,18 @@ define test test-parse-urlencoded-form ()
                  "invalid escape in a form is an error");
 end test;
 
+define test test-format-urlencoded-form ()
+  let parameters = make(<parameters>);
+  assert-equal("", format-urlencoded-form(parameters));
+  add-parameter(parameters, "a b", "c&d=e+f");
+  add-parameter(parameters, "", "%");
+  add-parameter(parameters, "a b", "\<c3>\<a9>");
+  let string = format-urlencoded-form(parameters);
+  assert-equal("a%20b=c%26d%3De%2Bf&=%25&a%20b=%C3%A9", string);
+  assert-equal(describe-parameters(parameters),
+               describe-parameters(parse-urlencoded-form(string)));
+end test;
+
 // A message whose body arrives in pieces of a given size.
 define class <test-message> (<object>)
   constant slot test-message-body :: <byte-vector>, required-init-keyword: body:;

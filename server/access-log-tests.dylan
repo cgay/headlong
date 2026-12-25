@@ -144,8 +144,7 @@ define test test-put-escaped ()
                                                                      "\\x0a\\x00\\x7f\\xff")))
     let buffer = make(<byte-buffer>);
     put-escaped(buffer, item[0]);
-    assert-equal(item[1], map-as(<byte-string>, curry(as, <character>),
-                                 copy-sequence(buffer.%bytes, end: buffer.%count)));
+    assert-equal(item[1], byte-buffer-string(buffer));
   end;
 end test;
 

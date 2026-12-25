@@ -103,12 +103,15 @@ define module http-shared
 
     // Header fields
     <header-fields>,
+    copy-header-fields,
     find-header-field,
     header-field-name,
     header-field-value,
     header-has-token?,
     header-value,
     header-values,
+    valid-header-name?,
+    valid-header-value?,
 
     // Bodies
     request-body-framing,
@@ -145,6 +148,7 @@ define module http-shared
     parse-cookies,
 
     // Forms
+    format-urlencoded-form,
     parse-urlencoded-form,
     <multipart-reader>,
     make-multipart-reader,
@@ -152,7 +156,16 @@ define module http-shared
     <form-part>,
       form-part-content-type,
       form-part-filename,
-      form-part-name;
+      form-part-name,
+
+    // Assembling messages
+    <byte-buffer>,
+      byte-buffer-bytes,
+      byte-buffer-count, byte-buffer-count-setter,
+      byte-buffer-string,
+    put-bytes,
+    put-integer,
+    put-string;
 end module;
 
 // The implementation. Names exported from here are only for use by the test suite.
@@ -162,6 +175,8 @@ define module http-shared-internals
   use common-dylan;
   use streams,
     import: { <byte-character>, with-output-to-string };
+  use sockets,
+    import: { <bytes> };
   use strings,
     import: { decimal-digit?, starts-with?, string-equal-ic?, strip };
   use time;

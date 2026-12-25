@@ -1,4 +1,4 @@
-Module: http-server-test-suite
+Module: http-shared-test-suite
 
 
 define test test-put-integer ()
@@ -7,9 +7,6 @@ define test test-put-integer ()
     let (n, radix, expected) = apply(values, item);
     let buffer = make(<byte-buffer>);
     put-integer(buffer, n, radix);
-    assert-equal(expected,
-                 map-as(<byte-string>, curry(as, <character>),
-                        copy-sequence(buffer.%bytes, end: buffer.%count)),
-                 "%d in base %d", n, radix);
+    assert-equal(expected, byte-buffer-string(buffer), "%d in base %d", n, radix);
   end;
 end test;
