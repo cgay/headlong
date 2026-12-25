@@ -13,13 +13,11 @@ are implemented so far. See [complete-plan.md](complete-plan.md).
 
 ## Building and testing
 
-Open Dylan 2026.2 or later is required, and the `dev` branch of
-[sockets](https://github.com/cgay/sockets) must be checked out in `../sockets`. Run these
-commands in the top-level directory. The first installs dependencies; use it in place of
-`deft update`.
+Open Dylan 2026.2 or later is required. Run these commands in the top-level directory. The
+first installs dependencies.
 
 ```shell
-tools/update.sh
+deft update
 deft build --all
 deft build testworks-run
 tools/run-tests.sh

@@ -1,7 +1,6 @@
 Module: dylan-user
 
 define library http-server
-  use c-ffi;
   use collections;
   use common-dylan;
   use http-shared;
@@ -50,7 +49,6 @@ end module;
 define module http-server-internals
   use byte-vector,
     import: { copy-bytes };
-  use c-ffi;
   use common-dylan;
   use format,
     import: { format-to-string };

@@ -64,9 +64,10 @@ Why these defaults:
 
 ## 3. The sockets library
 
-The baseline is the `dev` branch of `cgay/sockets` (commit 8f9bfad, 2026-12-22), assumed to
-be merged soon. It is ready to build on: HTTP work does not have to wait for it. The problems
-I listed earlier came from the older `main` branch, and `dev` fixes all of them.
+The baseline is release 0.1 of `cgay/sockets`, from the package catalog. The plan was written
+from its `dev` branch (commit 8f9bfad, 2026-12-22), which has since been merged. It is ready to
+build on: HTTP work does not have to wait for it. The problems I listed earlier came from the
+older `main` branch, and `dev` fixes all of them.
 
 I built `dev` with Open Dylan 2026.2 on x86_64 Linux and ran its test suite: 116 tests, of
 which 1 was skipped and 7 did not pass. All 7 need IPv6 or Internet name lookup, which that
@@ -92,7 +93,6 @@ others should be justified by a benchmark.
 | A way to wake a blocked `accept` | Graceful stop. Closing a descriptor in one thread does not reliably wake another thread that is waiting on it. Until then, use `accept` with a short timeout. |
 | Skip `poll` when it isn't needed | See 3.3.                                                 |
 | An input buffer argument for `accept` | It allocates and zero-fills a new 4 KB buffer for every connection, so buffers cannot be reused. |
-| Pause if `send` fails after `poll` says it's ready | Happens when Linux is short of socket memory, and is now a busy loop. See `benchmarks/results/2026-12-24-baseline.md`. |
 | `epoll` and `kqueue`             | The poller for idle connections. `wait-for-socket` takes one socket; `c-poll` can take many, but its cost grows with their number. |
 | `accept4`                        | Saves two `fcntl` calls per connection. Not on macOS.    |
 | Peer address formatted on demand | `accept` builds the address string every time, even if nothing logs it. |
@@ -126,8 +126,6 @@ timeout, a call that has to wait also makes one avoidable `fcntl` call.
   HTTP head limit must be checked before that, so that the client gets a 431.
 - `accept` does not pass on the server socket's timeout, and does not set `$tcp-nodelay`. The
   HTTP server must do both.
-- The package is not in the Dylan package catalog, so for now it must be checked out in the
-  workspace next to this project.
 
 ### 3.5 TLS
 
@@ -242,8 +240,8 @@ all dates and times, not the `date` module in Open Dylan's `system` library.
 - **The `logging` library** uses `date` internally. That does not affect our code, but the
   access log formats its own timestamps with `time`.
 - **Elapsed time and deadlines** need a monotonic clock, for deadlines that cover several calls,
-  such as reading a whole request. **Decided:** it will be added to `time`. Until then the server
-  has a small private one, in `server/clock.dylan`.
+  such as reading a whole request. `time` 0.3 exports one, `monotonic-nanoseconds`, which
+  `server/clock.dylan` converts to milliseconds.
 - **TOML dates and times** with an offset become `<time>`. TOML also has local dates and times
   with no offset, which `time` has no classes for; the `toml` library defines small ones.
 
@@ -513,7 +511,7 @@ milestone 3 needs nothing, and 4 only the clean stop.
 
 ### First tasks
 
-1. Create the package, library and test suite skeletons, using the sockets `dev` branch.
+1. Create the package, library and test suite skeletons, using the sockets library.
 2. Run the sockets test suite on aarch64 Linux.
 3. Write the request-head parser and its tests.
 4. Serve a fixed response and record the first benchmark.
@@ -523,7 +521,6 @@ milestone 3 needs nothing, and 4 only the clean stop.
 
 | Risk                                     | Response                                         |
 |------------------------------------------|--------------------------------------------------|
-| The sockets `dev` branch changes before it is merged | Use only its documented API; rerun its tests when it is merged |
 | Garbage collection limits scaling        | Measure allocation from milestone 3; consider several processes sharing a port |
 | Performance work complicates the API     | Keep the fast path internal; review the examples in this plan at each milestone |
 | TLS in sockets is late or larger than expected | Start it alongside milestones 4 and 5; everything before milestone 9 works without it |

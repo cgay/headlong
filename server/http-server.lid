@@ -10,4 +10,3 @@ Files: library
        routes
        workers
        server
-C-source-files: monotonic-clock.c
