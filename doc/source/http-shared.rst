@@ -366,6 +366,14 @@ Limits
    :keyword body-bytes: The length of a body, after decoding any chunks. The default is :drm:`#f`,
      which means there is no limit.
 
+.. function:: http-limits-body-bytes
+
+   Returns the limit on the length of a body.
+
+   :signature: http-limits-body-bytes *limits* => *nbytes*
+   :parameter limits: An instance of :class:`<http-limits>`.
+   :value nbytes: An :drm:`<integer>`, or :drm:`#f` if there is no limit.
+
 Header field values
 -------------------
 
@@ -666,12 +674,20 @@ Assembling messages
 
 .. function:: byte-buffer-count
 
-   Returns the number of bytes in a buffer. It can be set to a smaller number, normally 0, to discard
-   what follows.
+   Returns the number of bytes in a buffer.
 
    :signature: byte-buffer-count *buffer* => *count*
    :parameter buffer: An instance of :class:`<byte-buffer>`.
    :value count: An :drm:`<integer>`.
+
+.. function:: byte-buffer-count-setter
+
+   Discards what is at the end of a buffer, or all of it, by setting the number of bytes.
+
+   :signature: byte-buffer-count-setter *count* *buffer* => *count*
+   :parameter count: An :drm:`<integer>` that isn't larger than the present number.
+   :parameter buffer: An instance of :class:`<byte-buffer>`.
+   :value count: The same as the argument.
 
 .. function:: byte-buffer-string
 

@@ -1,4 +1,8 @@
 Library: http-client-test-suite
 Target-type: dll
 Files: test-suite-library
-       library-tests
+       test-utilities
+       urls-tests
+       connections-tests
+       response-tests
+       request-tests

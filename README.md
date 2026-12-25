@@ -1,7 +1,7 @@
 # headlong
 
-An HTTP client and server for [Dylan](https://opendylan.org). The server library is implemented so
-far, except for HTTPS. See [complete-plan.md](complete-plan.md).
+An HTTP client and server for [Dylan](https://opendylan.org). The client and server
+libraries are implemented, except for HTTPS and HTTP/2. See [complete-plan.md](complete-plan.md).
 
 | Directory | Library       | Purpose                                        |
 |-----------|---------------|------------------------------------------------|
@@ -28,6 +28,8 @@ To build the documentation, which needs Sphinx and the `furo` theme:
 ```shell
 make -C doc html
 ```
+
+`tools/check-docs.py` checks that every exported name is documented.
 
 ## Benchmarks
 
