@@ -2,8 +2,7 @@ Conformance
 ===========
 
 Requirements of the HTTP specifications, and the tests that cover them. So far this has only
-those that apply to parsing HTTP/1.1 messages and to the parts of the server that are
-implemented.
+those that apply to parsing HTTP/1.1 messages and to the server.
 
 Parsing
 -------
@@ -80,6 +79,36 @@ The tests are in ``http-shared-test-suite``.
      - Trailer fields must not be merged with the header fields unless their definitions allow
        it. They are always kept separate.
      - ``test-chunked-trailers``
+   * - RFC 3986, 2.1
+     - A ``%`` must be followed by two hexadecimal digits.
+     - ``test-percent-decode``
+   * - RFC 6265, 4.1.1
+     - Cookies must be sent with only the characters that are allowed.
+     - ``test-format-cookie``
+   * - RFC 7578, 4.2
+     - Each part of a form must have a ``Content-Disposition`` of ``form-data`` with a name.
+     - ``test-invalid-multipart``
+   * - RFC 7578, 4.4
+     - The type of a part is ``text/plain`` if it doesn't have a ``Content-Type``.
+     - ``test-multipart-form``
+   * - RFC 2046, 5.1.1
+     - A delimiter may be followed by blanks. Anything before the first or after the last must be
+       ignored.
+     - ``test-multipart-form``
+   * - RFC 9110, 5.6.7
+     - Dates must be accepted in all three formats, and sent in the preferred one. A two-digit year
+       that seems to be more than 50 years in the future must be taken to be in the past.
+     - ``test-http-date``, ``test-full-year``
+   * - RFC 9110, 8.8.3.2
+     - Weak and strong comparison of entity tags.
+     - ``test-etag-matches``
+   * - RFC 9110, 12.5.1
+     - The most specific media range that matches a type takes precedence. A weight of 0 means not
+       acceptable.
+     - ``test-best-media-type``
+   * - RFC 9110, 14.1.2
+     - Byte ranges, including one that is longer than the content, and one with very large numbers.
+     - ``test-parse-byte-range``
 
 Server
 ------
@@ -99,7 +128,7 @@ The tests are in ``http-server-test-suite``.
      - ``test-invalid-response-head``
    * - RFC 9110, 6.6.1
      - A server with a clock must send ``Date`` in all 2xx, 3xx and 4xx responses.
-     - ``test-simple-response``, ``test-http-date``
+     - ``test-simple-response``
    * - RFC 9110, 8.6
      - A 204 response must not have a ``Content-Length``. Nor does a 304 response, for which it
        would have to be that of the response to a ``GET`` request.
@@ -108,10 +137,42 @@ The tests are in ``http-server-test-suite``.
      - The response to ``HEAD`` must not have a body, and should have the same fields as for
        ``GET``.
      - ``test-head-request``
+   * - RFC 9110, 9.3.7
+     - The response to ``OPTIONS`` should list the methods that are allowed. ``OPTIONS *`` applies to
+       the server in general.
+     - ``test-options``
    * - RFC 9110, 10.1.1
      - ``Expect: 100-continue`` is answered when the handler starts to read the body, and must be
        ignored in an HTTP/1.0 request.
      - ``test-expect-continue``
+   * - RFC 9110, 13.1.1
+     - ``If-Match`` must use the strong comparison, and the method must not be performed if it's
+       false.
+     - ``test-conditional-requests``
+   * - RFC 9110, 13.1.2
+     - ``If-None-Match`` must use the weak comparison. If it's false for ``GET`` or ``HEAD`` the
+       response must be a 304.
+     - ``test-conditional-requests``
+   * - RFC 9110, 13.1.3 and 13.1.4
+     - ``If-Modified-Since`` and ``If-Unmodified-Since`` must be ignored if the date is invalid, or if
+       there is respectively an ``If-None-Match`` or ``If-Match`` field.
+     - ``test-conditional-requests``
+   * - RFC 9110, 13.1.5
+     - ``Range`` must be ignored if the condition in ``If-Range`` is false. That uses the strong
+       comparison, or an exact match of a date.
+     - ``test-range-requests``
+   * - RFC 9110, 13.2.2
+     - The order in which conditions are evaluated.
+     - ``test-conditional-requests``
+   * - RFC 9110, 14.2
+     - ``Range`` must be ignored if the method isn't ``GET``.
+     - ``test-range-requests``, ``test-send-file``
+   * - RFC 9110, 14.4
+     - A 206 response, and a 416 response, should have a ``Content-Range``.
+     - ``test-range-requests``
+   * - RFC 9110, 15.4.5
+     - A 304 response must have the ``ETag`` that a 200 response would have.
+     - ``test-conditional-requests``
    * - RFC 9110, 15.3.6
      - A 205 response must not have a body.
      - ``test-status-without-body``
@@ -119,8 +180,12 @@ The tests are in ``http-server-test-suite``.
      - A 405 response must have an ``Allow`` field.
      - ``test-routes``
    * - RFC 9112, 3.2.2
-     - A server must accept a target that is a complete URI.
-     - ``test-request-accessors``
+     - A server must accept a target that is a complete URI, and must then ignore ``Host``.
+     - ``test-request-accessors``, ``test-virtual-hosts``
+   * - RFC 10008, 2
+     - A ``QUERY`` request without a ``Content-Type`` must fail. It gets a 400. It's up to the handler
+       to check that the type is right.
+     - ``test-query-method``
    * - RFC 9112, 6.1
      - ``Transfer-Encoding`` must not be sent to an HTTP/1.0 client, or in a 204 response.
      - ``test-response-to-old-client``, ``test-status-without-body``
@@ -158,6 +223,11 @@ These are accepted or rejected contrary to what the specifications say or recomm
   servers do.
 * The characters ``"<>\^`{|}`` are accepted in a request target, because browsers send them.
 * In an absolute-form target only the scheme is checked so far.
-* Request paths are compared with routes exactly as they were received, without decoding
-  ``%`` escapes. This will change when routes can have variables.
-* ``OPTIONS *`` gets a 404 response.
+* If a request asks for more than one range, the whole content is sent. RFC 9110, section 14.2,
+  allows this.
+* Conditions are evaluated only for files, and only for ``GET`` and ``HEAD``. The server can't know the
+  entity tag of anything that a handler generates.
+* The segments ``.`` and ``..`` aren't removed from the path of a request, which RFC 3986, section
+  6.2.2.3, suggests. They are compared with routes like any others, and never match a file.
+* An unknown method gets a 405 response if there is a route for the path. RFC 9110, section 9.1,
+  recommends 501.

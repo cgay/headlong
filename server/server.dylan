@@ -4,7 +4,7 @@ Synopsis: Starting and stopping a server, and accepting connections
 
 define constant <server-state> = one-of(#"new", #"running", #"stopping", #"stopped");
 
-define sealed class <http-server> (<object>)
+define sealed class <http-server> (<router>)
   // Strings, as given by the user.
   constant slot %listeners :: <sequence>,
     required-init-keyword: listeners:;
@@ -23,7 +23,13 @@ define sealed class <http-server> (<object>)
   constant slot %response-timeout :: <timeout> = 30,
     init-keyword: response-timeout:;
 
-  constant slot %routes :: <string-table> = make(<string-table>);
+  // Maps names, in lowercase, to virtual hosts.
+  constant slot %virtual-hosts :: <string-table> = make(<string-table>);
+  // Where to log errors. The value of *log* may be different in other threads.
+  constant slot %log :: <log> = *log*,
+    init-keyword: log:;
+  constant slot %access-log :: false-or(<access-log>) = #f,
+    init-keyword: access-log:;
   constant slot %workers :: <worker-pool> = make(<worker-pool>);
 
   // The lock is for the slots below. It's used when a connection is opened or closed, but
@@ -105,6 +111,15 @@ define function start-server (server :: <http-server>) => ()
       server-error("the server has already been started");
     end;
     server.%sockets := open-listeners(server);
+    if (server.%access-log)
+      block ()
+        start-access-log(server.%access-log, curry(report-error, server));
+      exception (err :: <error>)
+        do(close-quietly, server.%sockets);
+        server.%sockets := #();
+        error(err);
+      end;
+    end;
     server.%state := #"running";
     server.%acceptors
       := map-as(<list>,
@@ -164,6 +179,9 @@ define function stop-server (server :: <http-server>, #key timeout :: <real> = 1
       close-connections(server, monotonic-milliseconds() + 1000, #t);
     end;
     stop-workers(server.%workers);
+    if (server.%access-log)
+      stop-access-log(server.%access-log);
+    end;
     with-lock (server.%lock)
       server.%state := #"stopped";
       // The threads refer to the server, and the garbage collector can't finalize objects that
@@ -233,11 +251,12 @@ define function accept-connections
   while (~server.%stopping?)
     if (wait-for-capacity(server))
       block ()
-        add-connection(server, accept(listener, timeout: $accept-timeout));
+        let (sock, address) = accept(listener, timeout: $accept-timeout);
+        add-connection(server, sock, as(<byte-string>, address.address-string));
       exception (<socket-timeout-error>)
         #f
       exception (err :: <error>)
-        report-error("error accepting a connection: %s", error-message(err));
+        report-error(server, "error accepting a connection: %s", error-message(err));
         sleep($accept-retry-delay);
       end;
     end;
@@ -259,9 +278,11 @@ define function wait-for-capacity (server :: <http-server>) => (capacity? :: <bo
   end
 end function;
 
-define function add-connection (server :: <http-server>, sock :: <client-socket>) => ()
-  let conn = make(<connection>, server: server, socket: sock);
+define function add-connection
+    (server :: <http-server>, sock :: <client-socket>, client-address :: <byte-string>) => ()
   let fd = sock.socket-descriptor;
+  let conn = make(<connection>, server: server, socket: sock, client-address: client-address,
+                  shard-number: fd);
   with-lock (server.%lock)
     server.%connections[fd] := conn;
   end;
@@ -285,7 +306,7 @@ define function run-connection (conn :: <connection>) => ()
   exception (err :: <socket-error>)
     #f                          // The client has gone away.
   exception (err :: <error>)
-    report-error("error serving a connection: %s", error-message(err));
+    report-error(conn.%server, "error serving a connection: %s", error-message(err));
   end;
 end function;
 

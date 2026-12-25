@@ -84,10 +84,12 @@ define function receive-reply
     if (~empty?(line))
       let colon = position(line, ':');
       let name = as-lowercase(copy-sequence(line, end: colon));
-      if (element(headers, name, default: #f))
+      let value = copy-sequence(line, start: colon + 2);
+      let old = element(headers, name, default: #f);
+      if (old & name ~= "set-cookie")
         error("repeated header field: %=", line);
       end;
-      headers[name] := copy-sequence(line, start: colon + 2);
+      headers[name] := if (old) concatenate(old, "\n", value) else value end;
       loop();
     end;
   end;
@@ -140,6 +142,24 @@ define function error-class (fn :: <function>) => (class :: false-or(<class>))
   end
 end function;
 
+// Call `fn` as the handler of a GET request that has the given header lines, and return the
+// response.
+define function reply-with
+    (fn :: <function>, start :: <string>, #rest header-lines) => (reply :: <reply>)
+  let reply = #f;
+  call-with-server
+    (method (server)
+       add-route(server, "/{path*}", method (request, response, #key path)
+                                       fn(request, response)
+                                     end,
+                 methods: #("GET", "HEAD", "POST", "QUERY"));
+     end,
+     method (port)
+       reply := reply-to(port, apply(request-text, start, header-lines));
+     end);
+  reply
+end function;
+
 // Handlers
 
 define function hello (request :: <request>, response :: <response>) => ()
@@ -165,4 +185,13 @@ end function;
 define function add-echo (server :: <http-server>) => ()
   add-route(server, "/echo", echo, methods: #("POST"));
   add-hello(server);
+end function;
+
+// A log target that keeps everything in memory.
+define class <string-log-target> (<stream-log-target>)
+  inherited slot target-stream = make(<string-stream>, direction: #"output");
+end class;
+
+define function logged-text (target :: <string-log-target>) => (text :: <string>)
+  stream-contents(target.target-stream)
 end function;

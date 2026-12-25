@@ -5,6 +5,7 @@ Synopsis: Responses, as seen by handlers
 // How the body is sent. It's #"buffered" until the head is sent.
 define constant <response-mode>
   = one-of(#"buffered",
+           #"fixed",            // The head has been sent, with the length in %content-length.
            #"chunked",
            #"until-close",      // For HTTP/1.0 clients, which don't understand chunked
            #"no-body",          // The head has been sent, and the body is discarded.
@@ -30,6 +31,10 @@ define sealed class <response> (<stream>)
   constant slot %body :: <byte-vector>
     = make(<byte-vector>, size: $response-buffer-bytes, fill: 0);
   slot %body-count :: <integer> = 0;
+  // The length of the body, if it's known before any of it is written.
+  slot %content-length :: false-or(<integer>) = #f;
+  // How much of the body has been sent, not counting any chunk framing.
+  slot %sent-count :: <integer> = 0;
   // Where heads and chunks are assembled.
   constant slot %output :: <byte-buffer> = make(<byte-buffer>);
 end class;
@@ -41,10 +46,13 @@ define function reset-response (response :: <response>) => ()
   response.%started? := #f;
   response.%keep-alive? := #f;
   response.%body-count := 0;
+  response.%content-length := #f;
+  response.%sent-count := 0;
 end function;
 
 // Replace anything the handler has done with a description of the error.
-define function set-error-response (response :: <response>, status :: <integer>) => ()
+define function set-error-response
+    (response :: <response>, status :: <integer>, #key message :: false-or(<string>)) => ()
   reset-response(response);
   response.%status := status;
   response-header(response, "Content-Type") := "text/plain";
@@ -52,6 +60,14 @@ define function set-error-response (response :: <response>, status :: <integer>)
   write(response, " ");
   write(response, status-reason(status) | "Error");
   write(response, "\n");
+  if (message)
+    // It may have characters that can't be written.
+    write(response, map(method (char)
+                          if (as(<integer>, char) < 256) char else '?' end
+                        end,
+                        message));
+    write(response, "\n");
+  end;
 end function;
 
 
@@ -110,6 +126,38 @@ define function response-header-setter
   value
 end function;
 
+// Add a header field without replacing any that have the same name.
+define function add-response-header
+    (response :: <response>, name :: <byte-string>, value :: <byte-string>) => ()
+  check-not-started(response);
+  check-header(name, value);
+  add!(response.%headers, name);
+  add!(response.%headers, value);
+end function;
+
+// The options are those of format-cookie.
+define function add-response-cookie
+    (response :: <response>, name :: <byte-string>, value :: <byte-string>,
+     #rest options, #key, #all-keys)
+ => ()
+  add-response-header(response, "Set-Cookie", apply(format-cookie, name, value, options));
+end function;
+
+define function send-redirect
+    (response :: <response>, url :: <byte-string>, #key status :: <integer> = $status-found)
+ => ()
+  if (~member?(status, $redirect-statuses))
+    server-error("%d is not a status code for a redirect", status);
+  end;
+  response-status(response) := status;
+  response-header(response, "Location") := url;
+  send-response(response, "");
+end function;
+
+define constant $redirect-statuses :: <list>
+  = list($status-moved-permanently, $status-found, $status-see-other,
+         $status-temporary-redirect, $status-permanent-redirect);
+
 // These say where the response ends, so they must agree with what is really sent.
 define constant $reserved-headers :: <simple-object-vector>
   = vector("Connection", "Content-Length", "Transfer-Encoding");
@@ -130,11 +178,6 @@ define function check-header (name :: <byte-string>, value :: <byte-string>) => 
   if (any?(curry(string-equal-ic?, name), $reserved-headers))
     server-error("the %s header field is set by the server", name);
   end;
-end function;
-
-// RFC 9110, section 5.6.2.
-define function token-character? (char :: <character>) => (token? :: <boolean>)
-  alphanumeric?(char) | member?(char, "!#$%&'*+-.^_`|~")
 end function;
 
 
@@ -221,6 +264,25 @@ define function write-bytes
   end;
 end function;
 
+// Write the next `nbytes` bytes of `stream`, which must be there. This avoids needing another
+// buffer.
+define function write-from-stream
+    (response :: <response>, stream :: <stream>, nbytes :: <integer>) => ()
+  check-incomplete(response);
+  iterate loop (remaining :: <integer> = nbytes)
+    if (remaining > 0)
+      if (response.%body-count == $response-buffer-bytes)
+        send-buffered(response);
+      end;
+      let start = response.%body-count;
+      let count = min(remaining, $response-buffer-bytes - start);
+      read-into!(stream, count, response.%body, start: start);
+      response.%body-count := start + count;
+      loop(remaining - count);
+    end;
+  end;
+end function;
+
 // Send what has been written so far.
 define sealed method force-output
     (response :: <response>, #key synchronize? :: <boolean>) => ()
@@ -241,10 +303,11 @@ define function send-buffered (response :: <response>) => ()
   if (response.%mode == #"buffered")
     let mode = case
                  ~body-allowed?(response) => #"no-body";
+                 response.%content-length => #"fixed";
                  response.%connection.%request.%minor-version == 0 => #"until-close";
                  otherwise => #"chunked";
                end;
-    put-head(response, mode, #f);
+    put-head(response, mode, response.%content-length);
     response.%mode := mode;
   end;
   put-body(response);
@@ -256,13 +319,17 @@ define function put-body (response :: <response>) => ()
   let output = response.%output;
   let count = response.%body-count;
   if (count > 0)
-    select (response.%mode)
+    let mode = response.%mode;
+    if (mode ~== #"no-body")
+      response.%sent-count := response.%sent-count + count;
+    end;
+    select (mode)
       #"chunked" =>
         put-integer(output, count, 16);
         put-string(output, "\r\n");
         put-bytes(output, response.%body, 0, count);
         put-string(output, "\r\n");
-      #"until-close" =>
+      #"until-close", #"fixed" =>
         put-bytes(output, response.%body, 0, count);
       otherwise =>
         #f;
@@ -284,12 +351,14 @@ define function finish-response (response :: <response>) => ()
   let mode = response.%mode;
   let output = response.%output;
   if (mode ~== #"complete")
+    check-content-length(response);
     output.%count := 0;
     if (mode == #"buffered")
       let count = response.%body-count;
-      put-head(response, mode, count);
+      put-head(response, mode, response.%content-length | count);
       if (body-allowed?(response))
         put-bytes(output, response.%body, 0, count);
+        response.%sent-count := count;
       end;
     else
       put-body(response);
@@ -300,6 +369,15 @@ define function finish-response (response :: <response>) => ()
     // Do this first so that nothing can be written after an error.
     response.%mode := #"complete";
     send-output(response);
+  end;
+end function;
+
+// If the wrong amount was written the client couldn't tell where the next response starts.
+define function check-content-length (response :: <response>) => ()
+  let expected = response.%content-length;
+  let actual = response.%sent-count + response.%body-count;
+  if (expected & body-allowed?(response) & expected ~== actual)
+    server-error("the length of the response body is %d instead of %d", actual, expected);
   end;
 end function;
 
@@ -327,6 +405,9 @@ define function send-response
   else
     send-output(response);
     send-all(response.%connection, body, bpos, epos);
+  end;
+  if (body-allowed?(response))
+    response.%sent-count := nbytes;
   end;
 end function;
 

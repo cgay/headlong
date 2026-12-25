@@ -1,7 +1,7 @@
 # headlong
 
-An HTTP client and server for [Dylan](https://opendylan.org). The parser and a minimal server
-are implemented so far. See [complete-plan.md](complete-plan.md).
+An HTTP client and server for [Dylan](https://opendylan.org). The server library is implemented so
+far, except for HTTPS. See [complete-plan.md](complete-plan.md).
 
 | Directory | Library       | Purpose                                        |
 |-----------|---------------|------------------------------------------------|

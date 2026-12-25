@@ -8,4 +8,8 @@ Files: test-suite-library
        response-tests
        connection-tests
        routes-tests
+       resources-tests
+       forms-tests
+       static-files-tests
+       access-log-tests
        server-tests
