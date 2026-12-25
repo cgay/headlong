@@ -45,6 +45,16 @@ jobs:
       - name: Run test suites
         run: tools/run-tests.sh
 
+      - name: Get the TOML project's conformance tests
+        uses: actions/checkout@v4
+        with:
+          repository: toml-lang/toml-test
+          ref: 96fd088448ec0f4d9f061c730ed7854399c46faf
+          path: _build/toml-test
+
+      - name: Run the TOML project's conformance tests
+        run: tools/run-toml-test.py _build/toml-test
+
   docs:
     runs-on: ubuntu-latest
 
