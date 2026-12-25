@@ -1,0 +1,23 @@
+# An example of a configuration file for headlong. Use it with: headlong --config example.toml
+
+[server]
+log-level = "info"
+access-log = "access.log"
+
+[limits]
+max-connections = 1000
+request-body-bytes = 10485760
+idle-timeout-seconds = 60
+
+[[listener]]
+address = "127.0.0.1"
+port = 8080
+
+[[host]]
+names = ["localhost", "127.0.0.1"]
+
+  [[host.directory]]
+  url = "/"
+  path = "."
+  index = ["index.html"]
+  listing = true

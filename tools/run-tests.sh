@@ -10,7 +10,7 @@ case "$(uname -s)" in
 esac
 
 status=0
-for library in http-shared http-server http-client toml; do
+for library in http-shared http-server http-client toml headlong-app; do
   echo "== $library-test-suite"
   _build/bin/testworks-run --load "lib$library-test-suite.$ext" "$@" || status=1
 done

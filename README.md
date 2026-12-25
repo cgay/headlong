@@ -11,6 +11,17 @@ libraries are implemented, except for HTTPS and HTTP/2. See [complete-plan.md](c
 | `toml`    | `toml`        | TOML parser (will be moved to its own library) |
 | `app`     | `headlong`    | Command line server, configured by a TOML file |
 
+## The server program
+
+To serve the files in a directory at <http://127.0.0.1:8080>:
+
+```shell
+_build/bin/headlong --root path/to/directory
+```
+
+With `--config` it gets everything from a file instead, such as [app/example.toml](app/example.toml).
+The [documentation](doc/source/headlong.rst) describes what that may contain.
+
 ## Building and testing
 
 Open Dylan 2026.2 or later is required. Run these commands in the top-level directory. The
@@ -21,6 +32,7 @@ deft update
 deft build --all
 deft build testworks-run
 tools/run-tests.sh
+tools/test-headlong.py
 ```
 
 The TOML project has [conformance tests](https://github.com/toml-lang/toml-test) for parsers. To
