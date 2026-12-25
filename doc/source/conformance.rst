@@ -2,7 +2,7 @@ Conformance
 ===========
 
 Requirements of the HTTP specifications, and the tests that cover them. So far this has only
-those that apply to parsing HTTP/1.1 messages and to the server.
+those that apply to HTTP/1.1.
 
 Parsing
 -------
@@ -207,6 +207,53 @@ The tests are in ``http-server-test-suite``.
      - After sending ``Connection: close`` a server must close the connection, and should do so in
        stages so that the client can read the last response.
      - ``test-keep-alive``, ``test-invalid-request``, ``test-unread-body``
+
+The client
+----------
+
+The tests are in ``http-client-test-suite``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 14 56 30
+
+   * - Section
+     - Requirement
+     - Test
+   * - RFC 9110, 7.2
+     - A client must send ``Host``, and should send it first.
+     - ``test-request-head``
+   * - RFC 9110, 8.6
+     - A client should send ``Content-Length`` with an empty body if the method usually has one, and
+       not otherwise.
+     - ``test-request-head``, ``test-request-methods``
+   * - RFC 9110, 9.2.2
+     - A request must not be repeated automatically unless its method is idempotent.
+     - ``test-retry``
+   * - RFC 9110, 15.2
+     - A client must accept interim (1xx) responses, and may ignore them.
+     - ``test-response-in-pieces``
+   * - RFC 9110, 15.4
+     - Redirects: how each status changes the method, the limit on their number, and that
+       credentials aren't sent to another server.
+     - ``test-redirects``, ``test-redirect-limit``, ``test-redirect-credentials``
+   * - RFC 9110, 15.4
+     - A relative ``Location`` is resolved as described in RFC 3986, section 5.
+     - ``test-resolve-url``, ``test-redirects``
+   * - RFC 9112, 6.3
+     - How the end of a response is found, including those that never have a body.
+     - ``test-responses-without-body``, ``test-body-until-close``
+   * - RFC 9112, 8
+     - A response that ends early is incomplete.
+     - ``test-incomplete-response``
+   * - RFC 9112, 9.3
+     - A connection must not be used again if the response says so, or is HTTP/1.0 without
+       ``Connection: keep-alive``.
+     - ``test-connection-reuse``
+   * - RFC 9112, 9.5
+     - A client should watch for an error response while it sends a body, and stop sending if it gets
+       one.
+     - ``test-early-error-response``
 
 Deliberate exceptions
 ---------------------

@@ -61,5 +61,8 @@ jobs:
       - name: Install Sphinx
         run: pip install sphinx furo
 
+      - name: Check that every exported name is documented
+        run: tools/check-docs.py
+
       - name: Build documentation
         run: make -C doc html SPHINXOPTS="-W --keep-going"

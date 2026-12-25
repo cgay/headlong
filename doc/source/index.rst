@@ -1,7 +1,8 @@
 HTTP
 ====
 
-An HTTP client and server for Dylan. The server library is implemented so far, except for HTTPS.
+An HTTP client and server for Dylan. Both libraries are implemented, except for HTTPS and
+HTTP/2.
 
 .. toctree::
    :maxdepth: 2
