@@ -164,6 +164,7 @@ define module http-shared
       byte-buffer-bytes,
       byte-buffer-count, byte-buffer-count-setter,
       byte-buffer-string,
+    put-byte,
     put-bytes,
     put-integer,
     put-string;
