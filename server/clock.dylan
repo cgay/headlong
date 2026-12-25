@@ -2,11 +2,11 @@ Module: http-server-internals
 Synopsis: Elapsed time, and the value of the Date field
 
 
-// TODO: Delete this, and monotonic-clock.c, when the time library exports a monotonic clock.
-define c-function monotonic-milliseconds
-  result milliseconds :: <c-signed-long>;
-  c-name: "http_server_monotonic_milliseconds";
-end c-function;
+// Return the number of milliseconds since an arbitrary fixed point, unaffected by changes to
+// the system clock.
+define function monotonic-milliseconds () => (milliseconds :: <integer>)
+  floor/(monotonic-nanoseconds(), 1000000)
+end function;
 
 define constant $http-date-format :: <time-format>
   = make(<time-format>, string: "{day}, {dd} {mon} {yyyy} {HH}:{MM}:{SS} GMT");

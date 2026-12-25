@@ -27,27 +27,14 @@ jobs:
       matrix:
         os: [ ubuntu-latest, macos-latest ]
 
-    defaults:
-      run:
-        working-directory: http
-
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: http
-
-      # The sockets library isn't in the package catalog. See tools/update.sh.
-      - uses: actions/checkout@v4
-        with:
-          repository: cgay/sockets
-          ref: dev
-          path: sockets
 
       - name: Install Open Dylan
         uses: dylan-lang/install-opendylan@v3
 
       - name: Install dependencies
-        run: tools/update.sh
+        run: deft update
 
       - name: Build everything
         run: deft build --all
@@ -61,27 +48,15 @@ jobs:
   docs:
     runs-on: ubuntu-latest
 
-    defaults:
-      run:
-        working-directory: http
-
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: http
-
-      - uses: actions/checkout@v4
-        with:
-          repository: cgay/sockets
-          ref: dev
-          path: sockets
 
       - name: Install Open Dylan
         uses: dylan-lang/install-opendylan@v3
 
       # This installs the Dylan extension for Sphinx.
       - name: Install dependencies
-        run: tools/update.sh
+        run: deft update
 
       - name: Install Sphinx
         run: pip install sphinx furo
