@@ -234,20 +234,23 @@ end function;
 
 define function parse-server
     (section :: <section>, resolve :: <function>) => (options :: <sequence>)
-  check-keys(section, #("access-log", "access-log-format", "log-level"));
+  check-keys(section, #("access-log", "access-log-format", "log-level", "workers"));
   let access-log = get-string(section, "access-log");
   let log-format = parse-choice(section, "access-log-format",
                                 #(#("combined" . #"combined"), #("common" . #"common")));
   if (log-format & ~access-log)
     key-error(section, "access-log-format", "\"access-log-format\" needs \"access-log\"");
   end;
-  if (access-log)
-    vector(access-log: make(<access-log>,
-                            file: resolve(<file-locator>, access-log),
-                            format: if (log-format) log-format.tail else #"combined" end))
-  else
-    #[]
-  end
+  let workers = get-integer(section, "workers", 1, $maximum-integer);
+  concatenate(
+    if (workers) vector(workers: workers) else #[] end,
+    if (access-log)
+      vector(access-log: make(<access-log>,
+                              file: resolve(<file-locator>, access-log),
+                              format: if (log-format) log-format.tail else #"combined" end))
+    else
+      #[]
+    end)
 end function;
 
 define function parse-limits (section :: <section>) => (options :: <sequence>)

@@ -12,6 +12,8 @@ define sealed class <http-server> (<router>)
     init-keyword: limits:;
   constant slot %maximum-connections :: <integer> = 1000,
     init-keyword: maximum-connections:;
+  constant slot %maximum-workers :: <integer> = 100,
+    init-keyword: workers:;
 
   // Timeouts, in seconds. #f means wait forever.
   constant slot %idle-timeout :: <timeout> = 60,
@@ -30,7 +32,8 @@ define sealed class <http-server> (<router>)
     init-keyword: log:;
   constant slot %access-log :: false-or(<access-log>) = #f,
     init-keyword: access-log:;
-  constant slot %workers :: <worker-pool> = make(<worker-pool>);
+  slot %workers :: <worker-pool>;
+  slot %poller :: <poller>;
 
   // The lock is for the slots below. It's used when a connection is opened or closed, but
   // never for each request.
@@ -54,6 +57,13 @@ define method initialize (server :: <http-server>, #key) => ()
   if (server.%maximum-connections < 1)
     server-error("maximum-connections: must be at least 1");
   end;
+  if (server.%maximum-workers < 1)
+    server-error("workers: must be at least 1");
+  end;
+  server.%workers := make(<worker-pool>, maximum: server.%maximum-workers);
+  server.%poller := make(<poller>,
+                         ready: curry(continue-connection, server),
+                         report: curry(report-error, server));
   for (timeout in list(server.%idle-timeout, server.%head-timeout, server.%body-timeout,
                        server.%response-timeout))
     if (timeout & timeout <= 0)
@@ -114,14 +124,16 @@ define function start-server (server :: <http-server>) => ()
       server-error("the server has already been started");
     end;
     server.%sockets := open-listeners(server);
-    if (server.%access-log)
-      block ()
+    block ()
+      start-poller(server.%poller);
+      if (server.%access-log)
         start-access-log(server.%access-log, curry(report-error, server));
-      exception (err :: <error>)
-        do(close-quietly, server.%sockets);
-        server.%sockets := #();
-        error(err);
       end;
+    exception (err :: <error>)
+      stop-poller(server.%poller);
+      do(close-quietly, server.%sockets);
+      server.%sockets := #();
+      error(err);
     end;
     server.%state := #"running";
     server.%acceptors
@@ -182,6 +194,7 @@ define function stop-server (server :: <http-server>, #key timeout :: <real> = 1
       close-connections(server, monotonic-milliseconds() + 1000, #t);
     end;
     stop-workers(server.%workers);
+    stop-poller(server.%poller);
     if (server.%access-log)
       stop-access-log(server.%access-log);
     end;
@@ -291,21 +304,37 @@ define function add-connection
   end;
   let done? = #f;
   block ()
+    prepare-connection(conn);
     add-work(server.%workers, run-connection, conn);
     done? := #t;
   cleanup
-    // Perhaps there are too many threads.
     if (~done?)
       close-connection(conn);
     end;
   end;
 end function;
 
-define function run-connection (conn :: <connection>) => ()
+// Called by the poller when there is something to do for a connection.
+define function continue-connection (server :: <http-server>, conn :: <connection>) => ()
+  conn.%polled? := #t;
   block ()
-    serve-connection(conn);
-  cleanup
+    add-work(server.%workers, run-connection, conn);
+  exception (err :: <error>)
+    report-error(server, "error starting a thread: %s", error-message(err));
     close-connection(conn);
+  end;
+end function;
+
+// The function that workers call.
+define function run-connection (conn :: <connection>) => ()
+  let next = #"close";
+  block ()
+    next := serve-connection(conn);
+  cleanup
+    // After it has been added to the poller, another worker may be using it.
+    if (next == #"close" | ~add-to-poller(conn.%server.%poller, conn))
+      close-connection(conn);
+    end;
   exception (err :: <socket-error>)
     #f                          // The client has gone away.
   exception (err :: <error>)
