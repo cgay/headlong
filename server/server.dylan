@@ -35,6 +35,9 @@ define sealed class <http-server> (<router>)
   // The lock is for the slots below. It's used when a connection is opened or closed, but
   // never for each request.
   constant slot %lock :: <simple-lock> = make(<simple-lock>);
+  // Call release-all on this only after releasing the lock. In Open Dylan 2026.2 a wait-for whose
+  // timeout expires can otherwise cause a deadlock, because it waits for the lock while it holds
+  // something that release-all needs.
   slot %changed :: <notification>; // %state changed or a connection was closed
   slot %state :: <server-state> = #"new";
   slot %sockets :: <sequence> = #();
@@ -168,10 +171,10 @@ define function stop-server (server :: <http-server>, #key timeout :: <real> = 1
       stop? := #t;
       server.%state := #"stopping";
       server.%stopping? := #t;
-      release-all(server.%changed);
     end;
   end;
   if (stop?)
+    release-all(server.%changed);
     do(join-thread, server.%acceptors);
     do(close-quietly, server.%sockets);
     if (~close-connections(server, deadline, #f))
@@ -187,8 +190,8 @@ define function stop-server (server :: <http-server>, #key timeout :: <real> = 1
       // The threads refer to the server, and the garbage collector can't finalize objects that
       // refer to each other.
       server.%acceptors := #();
-      release-all(server.%changed);
     end;
+    release-all(server.%changed);
   else
     wait-for-server(server);
   end;
@@ -317,6 +320,6 @@ define function close-connection (conn :: <connection>) => ()
     // Remove it first, because the descriptor can be used again as soon as it's closed.
     remove-key!(server.%connections, sock.socket-descriptor);
     close-quietly(sock);
-    release-all(server.%changed);
   end;
+  release-all(server.%changed);
 end function;
