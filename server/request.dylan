@@ -161,6 +161,11 @@ define function host-without-port (host :: <byte-string>) => (host :: <byte-stri
   end
 end function;
 
+// Return whether the request was sent using TLS.
+define function request-secure? (request :: <request>) => (secure? :: <boolean>)
+  instance?(request.%connection.%socket, <tls-socket>)
+end function;
+
 define function request-client-address
     (request :: <request>) => (address :: <byte-string>)
   request.%connection.%client-address

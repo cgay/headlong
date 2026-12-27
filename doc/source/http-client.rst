@@ -43,7 +43,18 @@ To look at the data without copying it:
      end;
    end;
 
-``https`` URLs are not supported yet. The constants for status codes, such as ``$status-ok``, are in
+For an ``https`` URL the server's certificate is checked, and a request signals
+``<tls-certificate-error>``, from the ``tls-sockets`` library, if it isn't valid or is for some other
+host. By default the authorities that the system trusts are used. To trust others, make a client with
+a context of its own:
+
+.. code-block:: dylan
+
+   let context = make(<tls-client-context>, certificate-authorities: "authorities.pem");
+   let client = make(<http-client>, tls-context: context);
+   http-get("https://example.com/", client: client);
+
+The constants for status codes, such as ``$status-ok``, are in
 the :doc:`http-shared`. This library also exports ``<parameters>``, ``add-parameter`` and
 ``read-body-bytes`` from there.
 
@@ -326,13 +337,17 @@ Clients
    :keyword maximum-redirects: How many redirects to follow for one request. The default is 10.
    :keyword maximum-connections: The number of connections that may be open at once for each scheme,
      host and port. Other requests wait, for up to the connect timeout. The default is 100.
-   :keyword connect-timeout: How long to wait for a connection. The default is 30 seconds.
+   :keyword connect-timeout: How long to wait for a connection, including starting TLS. The default is
+     30 seconds.
    :keyword read-timeout: How long to wait each time for more of a response, or to send each part of
      a request. The default is 60 seconds.
    :keyword total-timeout: How long a request may take altogether, including redirects and
      reading the response. The default is :drm:`#f`.
    :keyword idle-timeout: How long to keep a connection that isn't being used. The default is 30
      seconds.
+   :keyword tls-context: An instance of ``<tls-client-context>``, from the ``tls-sockets`` library, for
+     ``https`` URLs. The default is :drm:`#f`, to use one that is shared by all clients and trusts the
+     same authorities as the system. Closing the client doesn't close the context.
 
    Timeouts are in seconds, and may be any positive :drm:`<real>`. All except the idle timeout may
    also be :drm:`#f`, to wait forever.
@@ -355,7 +370,9 @@ Errors
 .. class:: <incomplete-response-error>
    :sealed:
 
-   Signalled if the server closes the connection before the end of a response.
+   Signalled if the server closes the connection before the end of a response. With TLS, that includes
+   any connection that ends without the message that says so, when the response has no length. The rest
+   of the response may have been cut off by someone else.
 
    :superclasses: ``<http-error>``
 

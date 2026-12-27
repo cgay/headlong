@@ -31,10 +31,10 @@ Servers
 
    :superclasses: :class:`<router>`
 
-   :keyword required listeners: A :drm:`<sequence>` of strings, each with the host and port of an
-     address on which to accept connections, such as ``"127.0.0.1:8080"``, ``"0.0.0.0:80"`` or
-     ``"[::1]:8080"``. If the port is 0 the operating system chooses one, which
-     :func:`http-server-ports` returns.
+   :keyword required listeners: A :drm:`<sequence>` of addresses on which to accept connections. Each
+     is a string with a host and port, such as ``"127.0.0.1:8080"``, ``"0.0.0.0:80"`` or
+     ``"[::1]:8080"``, or an instance of :class:`<tls-listener>`. If the port is 0 the operating
+     system chooses one, which :func:`http-server-ports` returns.
    :keyword limits: An instance of ``<http-limits>``, from the :doc:`http-shared`. A request that
      exceeds a limit gets an error response.
    :keyword maximum-connections: The number of connections that may be open at once. Others wait
@@ -47,7 +47,8 @@ Servers
    :keyword idle-timeout: How long to keep a connection open when there is no request. The default
      is 60 seconds.
    :keyword head-timeout: How long the client may take to send the whole head of a request, once
-     it has started. If it takes longer it gets a 408 response. The default is 30 seconds.
+     it has started. If it takes longer it gets a 408 response. This is also how long it may take to
+     start TLS. The default is 30 seconds.
    :keyword body-timeout: How long to wait each time the handler needs more of the request body.
      The default is 30 seconds.
    :keyword response-timeout: How long to wait for the client to receive each part of a response,
@@ -61,6 +62,28 @@ Servers
    Timeouts are in seconds, and may be any positive :drm:`<real>`, or :drm:`#f` to wait forever.
 
    Signals :class:`<http-server-error>` if any of the arguments is invalid.
+
+.. class:: <tls-listener>
+   :sealed:
+
+   An address on which a server accepts connections that use TLS, for ``https`` URLs.
+
+   :keyword required address: A :drm:`<string>` with the host and port. The usual port is 443.
+   :keyword required context: An instance of ``<tls-server-context>``, from the ``tls-sockets``
+     library, which has the certificate. If it has ``protocols:``, that must be ``#("http/1.1")``. For
+     a server with several certificates, use ``add-server-name`` from the same library.
+
+   For example, to serve the same things with and without TLS:
+
+   .. code-block:: dylan
+
+      let context = make(<tls-server-context>,
+                         certificate-file: "cert.pem", key-file: "key.pem",
+                         protocols: #("http/1.1"));
+      let secure = make(<tls-listener>, address: "0.0.0.0:443", context: context);
+      let server = make(<http-server>, listeners: list(secure, "0.0.0.0:80"));
+
+   The server doesn't close the context.
 
 .. function:: http-server-ports
 
@@ -407,6 +430,15 @@ Requests
    :parameter request: An instance of :class:`<request>`.
    :value host: A :drm:`<byte-string>` in lowercase, without a port, such as ``"example.com"`` or
      ``"[::1]"``. It is :drm:`#f` if the request doesn't say.
+
+.. function:: request-secure?
+
+   Returns whether the client used TLS to send a request.
+
+   :signature: request-secure? *request* => *secure?*
+   :parameter request: An instance of :class:`<request>`.
+   :value secure?: A :drm:`<boolean>`. If there is a proxy in front of the server, this is about the
+     connection from the proxy.
 
 .. function:: request-client-address
 

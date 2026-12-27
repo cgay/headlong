@@ -56,8 +56,15 @@ end macro;
 // Log an error that there is nobody to signal to. Nothing more can be done if that fails.
 define function report-error
     (server :: <http-server>, format-string :: <string>, #rest format-arguments) => ()
+  apply(report-problem, server, $error-level, format-string, format-arguments);
+end function;
+
+define function report-problem
+    (server :: <http-server>, level :: <log-level>, format-string :: <string>,
+     #rest format-arguments)
+ => ()
   block ()
-    apply(log-message, $error-level, server.%log, format-string, format-arguments);
+    apply(log-message, level, server.%log, format-string, format-arguments);
   exception (<error>)
     #f
   end;

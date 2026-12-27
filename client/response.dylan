@@ -136,7 +136,13 @@ define function receive-more
     buffer.buffer-bpos := 0;
     buffer.buffer-epos := 0;
   end;
-  let nbytes = receive-bytes(sock, timeout: limit-timeout(timeouts, timeouts.%read));
+  let nbytes = block ()
+                 receive-bytes(sock, timeout: limit-timeout(timeouts, timeouts.%read))
+               exception (<tls-truncation-error>)
+                 // Someone else may have cut off the rest, so this isn't the same as the end.
+                 incomplete-response-error("the connection ended, but the server didn't say that"
+                                             " it had finished");
+               end;
   if (nbytes > 0)
     conn.%response-started? := #t;
   end;

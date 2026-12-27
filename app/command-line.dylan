@@ -59,7 +59,9 @@ define function run-headlong
     start-server(server);
     for (listener in config.%listeners, port in server.http-server-ports)
       // The port is different if the one in the configuration is 0.
-      log-info("listening on %s:%d", copy-sequence(listener, end: last-colon(listener)), port);
+      let address = listener.%address;
+      log-info("listening on %s:%d%s", copy-sequence(address, end: last-colon(address)), port,
+               if (listener.%certificate) " with TLS" else "" end);
     end;
     block ()
       wait(server);
@@ -93,7 +95,8 @@ define function get-config (parser :: <command-line-parser>) => (config :: <conf
   elseif (root)
     let directory = make(<directory-config>, options: vector(directory: root));
     make(<config>,
-         listeners: if (empty?(listeners)) list($default-listener) else listeners end,
+         listeners: map(curry(make, <listener-config>, address:),
+                        if (empty?(listeners)) list($default-listener) else listeners end),
          hosts: list(make(<host-config>, names: #[], directories: list(directory))))
   else
     usage-error("either --config or --root is required; use --help for more")

@@ -8,26 +8,41 @@ end class;
 
 // What the file says, after checking it.
 define sealed class <config> (<object>)
-  constant slot %listeners :: <sequence>, required-init-keyword: listeners:; // "host:port"
+  constant slot %listeners :: <sequence>, required-init-keyword: listeners:;
   constant slot %log-level :: <log-level> = $info-level, init-keyword: log-level:;
   // Keyword arguments for <http-server>
   constant slot %server-options :: <sequence> = #[], init-keyword: server-options:;
   constant slot %hosts :: <sequence>, required-init-keyword: hosts:;
 end class;
 
+// Return the address of each listener, in the form that <http-server> needs.
 define function config-listeners (config :: <config>) => (listeners :: <sequence>)
-  config.%listeners
+  map(%address, config.%listeners)
 end function;
 
 define function config-log-level (config :: <config>) => (level :: <log-level>)
   config.%log-level
 end function;
 
+define sealed class <listener-config> (<object>)
+  constant slot %address :: <string>, required-init-keyword: address:; // "host:port"
+  constant slot %certificate :: false-or(<certificate-config>) = #f, init-keyword: certificate:;
+end class;
+
+// The files for one server name, or for the listener itself.
+define sealed class <certificate-config> (<object>)
+  constant slot %certificate-file :: <file-locator>, required-init-keyword: certificate-file:;
+  constant slot %key-file :: <file-locator>, required-init-keyword: key-file:;
+  // Call this with a condition to signal an error that says where the names of the files are.
+  constant slot %report :: <function>, required-init-keyword: report:;
+end class;
+
 define sealed class <host-config> (<object>)
   constant slot %names :: <sequence>, required-init-keyword: names:; // Empty for the default host
   constant slot %directories :: <sequence>, required-init-keyword: directories:;
   // Call this with a condition to signal an error that says where the names are.
   constant slot %report :: <function> = error, init-keyword: report:;
+  constant slot %certificate :: false-or(<certificate-config>) = #f, init-keyword: certificate:;
 end class;
 
 define sealed class <directory-config> (<object>)
@@ -188,11 +203,13 @@ define function load-config (file :: <string>) => (config :: <config>)
   check-keys(section, #("host", "limits", "listener", "server"));
   let server = get-section(section, "server");
   let limits = get-section(section, "limits");
-  let listeners = map(parse-listener, get-sections(section, "listener", "[[listener]]"));
+  let listeners = map(rcurry(parse-listener, resolve),
+                      get-sections(section, "listener", "[[listener]]"));
   if (empty?(listeners))
     key-error(section, "listener", "there must be at least one [[listener]]");
   end;
-  let hosts = map(rcurry(parse-host, resolve), get-sections(section, "host", "[[host]]"));
+  let tls? = any?(%certificate, listeners) & #t;
+  let hosts = map(rcurry(parse-host, resolve, tls?), get-sections(section, "host", "[[host]]"));
   if (empty?(hosts))
     key-error(section, "host", "there must be at least one [[host]]");
   end;
@@ -281,9 +298,9 @@ define function parse-limits (section :: <section>) => (options :: <sequence>)
   options
 end function;
 
-// Return the address in the form that <http-server> needs.
-define function parse-listener (section :: <section>) => (listener :: <string>)
-  check-keys(section, #("address", "port"));
+define function parse-listener
+    (section :: <section>, resolve :: <function>) => (listener :: <listener-config>)
+  check-keys(section, #("address", "certificate", "key", "port"));
   let address = get-string(section, "address");
   require-key(section, "address", address);
   let port = get-integer(section, "port", 0, 65535);
@@ -292,21 +309,50 @@ define function parse-listener (section :: <section>) => (listener :: <string>)
     key-error(section, "address", "invalid address \"%s\"; it must be a host name or an IP"
                 " address, without the port", address);
   end;
-  format-to-string(if (member?(':', address)) "[%s]:%d" else "%s:%d" end, address, port)
+  make(<listener-config>,
+       address: format-to-string(if (member?(':', address)) "[%s]:%d" else "%s:%d" end,
+                                 address, port),
+       certificate: parse-certificate(section, resolve))
+end function;
+
+define function parse-certificate
+    (section :: <section>, resolve :: <function>)
+ => (certificate :: false-or(<certificate-config>))
+  let certificate = get-string(section, "certificate");
+  let key = get-string(section, "key");
+  if (certificate & ~key)
+    key-error(section, "certificate", "\"certificate\" needs \"key\"");
+  elseif (key & ~certificate)
+    key-error(section, "key", "\"key\" needs \"certificate\"");
+  end;
+  certificate
+    & make(<certificate-config>,
+           certificate-file: resolve(<file-locator>, certificate),
+           key-file: resolve(<file-locator>, key),
+           report: key-reporter(section, "certificate"))
 end function;
 
 define function parse-host
-    (section :: <section>, resolve :: <function>) => (host :: <host-config>)
-  check-keys(section, #("directory", "names"));
+    (section :: <section>, resolve :: <function>, tls? :: <boolean>) => (host :: <host-config>)
+  check-keys(section, #("certificate", "directory", "key", "names"));
   let names = get-strings(section, "names");
   if (names & empty?(names))
     key-error(section, "names", "\"names\" must have at least one name; leave it out for the"
                 " host that is used for all other names");
   end;
+  let certificate = parse-certificate(section, resolve);
+  if (certificate & ~names)
+    key-error(section, "certificate", "a [[host]] with a \"certificate\" must have \"names\"; the"
+                " certificate for all other names belongs in [[listener]]");
+  elseif (certificate & ~tls?)
+    key-error(section, "certificate", "a [[host]] can have a \"certificate\" only if a"
+                " [[listener]] has one");
+  end;
   let directories = map(rcurry(parse-directory, resolve),
                         get-sections(section, "directory", "[[host.directory]]"));
   make(<host-config>,
-       names: names | #[], directories: directories, report: key-reporter(section, "names"))
+       names: names | #[], directories: directories, certificate: certificate,
+       report: key-reporter(section, "names"))
 end function;
 
 define function parse-directory
@@ -345,7 +391,7 @@ end function;
 // exist.
 define function make-server (config :: <config>) => (server :: <http-server>)
   let server = apply(make, <http-server>,
-                     listeners: config.%listeners, config.%server-options);
+                     listeners: make-listeners(config), config.%server-options);
   for (host in config.%hosts)
     let router = if (empty?(host.%names))
                    server
@@ -367,11 +413,48 @@ define function make-server (config :: <config>) => (server :: <http-server>)
   server
 end function;
 
+// Return the listeners in the form that <http-server> needs. Each that has a certificate also gets
+// those of the hosts, and a client is sent the one for the name that it asks for.
+define function make-listeners (config :: <config>) => (listeners :: <sequence>)
+  let host-contexts = make(<stretchy-vector>); // Pairs of a name and a context
+  for (host in config.%hosts)
+    if (host.%certificate)
+      let context = make-context(host.%certificate);
+      for (name in host.%names)
+        add!(host-contexts, pair(name, context));
+      end;
+    end;
+  end;
+  map(method (listener :: <listener-config>)
+        if (listener.%certificate)
+          let context = make-context(listener.%certificate);
+          for (item in host-contexts)
+            add-server-name(context, item.head, item.tail);
+          end;
+          make(<tls-listener>, address: listener.%address, context: context)
+        else
+          listener.%address
+        end
+      end,
+      config.%listeners)
+end function;
+
+define function make-context
+    (certificate :: <certificate-config>) => (context :: <tls-server-context>)
+  call-with-report(certificate.%report,
+                   method ()
+                     make(<tls-server-context>,
+                          certificate-file: certificate.%certificate-file,
+                          key-file: certificate.%key-file,
+                          protocols: #("http/1.1"))
+                   end)
+end function;
+
 // Call `fn`, and if there is an error call `report` with it. That signals a different one.
 define function call-with-report (report :: <function>, fn :: <function>) => (value :: <object>)
   block ()
     fn()
-  exception (err :: type-union(<http-server-error>, <file-system-error>))
+  exception (err :: type-union(<http-server-error>, <file-system-error>, <tls-error>))
     report(err)
   end
 end function;

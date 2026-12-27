@@ -254,6 +254,14 @@ The tests are in ``http-client-test-suite``.
      - A client should watch for an error response while it sends a body, and stop sending if it gets
        one.
      - ``test-early-error-response``
+   * - RFC 9110, 4.3.4
+     - A client must check that a server's certificate is for the host in the URL, and report it or
+       close the connection if not. It signals an error.
+     - ``test-https-certificates``
+   * - RFC 9112, 9.8
+     - A client must treat a response as incomplete if TLS ends without a closing alert and the
+       response has no length.
+     - ``test-truncated-response``
 
 Deliberate exceptions
 ---------------------

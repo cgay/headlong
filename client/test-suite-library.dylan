@@ -4,10 +4,12 @@ define library http-client-test-suite
   use common-dylan;
   use http-server;
   use http-shared;
+  use http-test-certificates;
   use io;
   use sockets;
   use system;
   use testworks;
+  use tls-sockets;
 
   use http-client;
 end library;
@@ -15,15 +17,21 @@ end library;
 define module http-client-test-suite
   use common-dylan;
   use file-system,
-    import: { with-open-file };
+    import: { file-exists?, with-open-file };
   use format,
     import: { format, format-to-string };
   use http-server;
   use http-shared;
+  use http-test-certificates;
+  use locators,
+    import: { <file-locator>, file-locator };
+  use operating-system,
+    import: { environment-variable };
   use sockets;
   use streams;
   use testworks;
   use threads;
+  use tls-sockets;
 
   use http-client;
   use http-client-internals;

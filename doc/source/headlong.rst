@@ -106,6 +106,13 @@ configuration file.
        of the computer's IPv4 addresses. Required.
    * - ``port``
      - The port number. Required.
+   * - ``certificate``
+     - The path of a file, in PEM format, that has a certificate followed by any intermediate
+       certificates. If there is one, connections to this address must use TLS, for ``https`` URLs.
+       The default is not to use TLS.
+   * - ``key``
+     - The path of a file, in PEM format, that has the private key of the certificate. Required with
+       ``certificate``. It can't be protected by a password.
 
 ``[[host]]``, of which there must be at least one:
 
@@ -118,6 +125,9 @@ configuration file.
    * - ``names``
      - An array of the host names in requests that this applies to. If it's left out, this applies to
        every name that no other host has. If there is no such host, those requests get a 404 response.
+   * - ``certificate``, ``key``
+     - The certificate for these names, and its key, if they aren't covered by the one in
+       ``[[listener]]``. This is used for every listener that has a certificate.
 
 ``[[host.directory]]``, for the files of the ``[[host]]`` that it follows:
 

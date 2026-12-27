@@ -10,8 +10,18 @@ case "$(uname -s)" in
 esac
 
 status=0
+run () {
+  library=$1
+  shift
+  _build/bin/testworks-run --load "lib$library-test-suite.$ext" "$@" || status=1
+}
 for library in http-shared http-server http-client http2 toml headlong-app; do
   echo "== $library-test-suite"
-  _build/bin/testworks-run --load "lib$library-test-suite.$ext" "$@" || status=1
+  run $library "$@"
+done
+# Run most of the same tests again, but with https.
+for library in http-server http-client; do
+  echo "== $library-test-suite, with TLS"
+  HEADLONG_TEST_TLS=1 run $library "$@"
 done
 exit $status
