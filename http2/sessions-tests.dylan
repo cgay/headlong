@@ -276,6 +276,7 @@ define test test-stream-errors ()
                     list("RST_STREAM 3/0 5", 0, 0, 3, bytes(1)),      // Closed by the client
                     list("RST_STREAM 3/0 5", 1, 5, 3, #[#x82]),
                     list("RST_STREAM 5/0 5", 0, 0, 5, bytes(1)),      // Closed by both
+                    list("RST_STREAM 5/0 6", 2, 0, 5, bytes(4)),
                     list("RST_STREAM 7/0 1", 1, 37, 7, #[0, 0, 0, 7, 0, #x82])))
     let test = make-test-session();
     input-request(test, 1, end?: #f);

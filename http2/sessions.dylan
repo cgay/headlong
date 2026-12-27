@@ -1201,6 +1201,9 @@ define function receive-priority
       let stream = element(session.%streams, id, default: #f);
       if (stream)
         abandon-with-reset(stream, code);
+      elseif (~recently-reset?(session, id))
+        // Both sides have finished with it, but this is an error at any time.
+        put-reset(session, id, code);
       end;
     end;
     note-change(session, id);
