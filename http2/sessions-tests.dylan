@@ -470,6 +470,23 @@ define test test-write-stream ()
   assert-equal(2, frames.size);
 end test;
 
+// A body that isn't read doesn't use up the window for the connection.
+define test test-unread-bodies ()
+  let test = make-test-session();
+  for (id from 1 below 20 by 2)
+    let stream = input-request(test, id, end?: #f);
+    for (i from 0 below 4)
+      input-frame(test, 0, if (i == 3) $end-stream else 0 end, id, bytes(16384));
+    end;
+    write-stream(stream, method (put) put(":status", "200") end, "", 0, 0, #t);
+    reset-stream(stream, $http2-no-error);
+    release-stream(stream);
+  end;
+  flush-session(test.the-session);
+  assert-equal(#("WINDOW_UPDATE 0/0 262144", "WINDOW_UPDATE 0/0 262144"),
+               choose(method (string) string[0] == 'W' end, sent(test)));
+end test;
+
 define test test-send-windows ()
   let test = make-test-session();
   local method window-update (id, n)

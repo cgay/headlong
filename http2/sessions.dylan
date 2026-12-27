@@ -439,10 +439,15 @@ define function abandon (stream :: <http2-stream>) => ()
   let session = stream.%session;
   stream.%reset? := #t;
   remove-key!(session.%streams, stream.http2-stream-id);
-  if (stream.%incoming)
-    // Nobody will read it.
-    add-credit(session, stream.%incoming.byte-buffer-count);
-    stream.%incoming.byte-buffer-count := 0;
+  discard-incoming(stream);
+end function;
+
+// Nobody will read what has been received, so let the other side send that much more.
+define function discard-incoming (stream :: <http2-stream>) => ()
+  let incoming = stream.%incoming;
+  if (incoming)
+    add-credit(stream.%session, incoming.byte-buffer-count);
+    incoming.byte-buffer-count := 0;
   end;
 end function;
 
@@ -477,12 +482,15 @@ define function add-stream-credit (stream :: <http2-stream>, count :: <integer>)
   stream.%credit := credit;
 end function;
 
-// End a stream early, unless both sides have already finished with it.
+// End a stream early, unless both sides have already finished with it. The rest of the body is
+// discarded either way.
 define function reset-stream (stream :: <http2-stream>, code :: <integer>) => ()
   let session = stream.%session;
   with-lock (session.%lock)
     if (~stream.%reset? & ~(stream.%remote-ended? & stream.%local-ended?))
       abandon-with-reset(stream, code);
+    else
+      discard-incoming(stream);
     end;
   end;
 end function;
