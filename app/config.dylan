@@ -254,7 +254,8 @@ end function;
 
 define function parse-server
     (section :: <section>, resolve :: <function>) => (options :: <sequence>)
-  check-keys(section, #("access-log", "access-log-format", "http2", "log-level", "workers"));
+  check-keys(section, #("access-log", "access-log-format", "http2",
+                        "http2-direct", "log-level", "workers"));
   let access-log = get-string(section, "access-log");
   let log-format = parse-choice(section, "access-log-format",
                                 #(#("combined" . #"combined"), #("common" . #"common")));
@@ -264,6 +265,7 @@ define function parse-server
   let workers = get-integer(section, "workers", 1, $maximum-integer);
   concatenate(
     if (workers) vector(workers: workers) else #[] end,
+    vector(http2-direct?: get-boolean(section, "http2-direct", default: #f)),
     if (access-log)
       vector(access-log: make(<access-log>,
                               file: resolve(<file-locator>, access-log),

@@ -68,6 +68,7 @@ define module http2
       http2-stream-fields-received?,
       http2-stream-id,
       http2-stream-trailers,
+    http2-stream-window,
     expect-stream-bytes,
     open-stream,
     read-stream,

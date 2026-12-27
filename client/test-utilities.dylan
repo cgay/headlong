@@ -75,7 +75,8 @@ define constant $hello-response :: <string>
 // it, and a client.
 define function call-with-server
     (add-routes :: <function>, fn :: <function>, #rest client-options) => ()
-  let server = make(<http-server>, listeners: list(free-listener()));
+  let server = make(<http-server>, listeners: list(free-listener()),
+                    http2-direct?: $test-tls = "2");
   add-routes(server);
   start-server(server);
   let client = apply(make-client, client-options);

@@ -299,6 +299,15 @@ Streams
    :value fields: A :drm:`<sequence>` of alternating names and values. It's empty until
      :func:`read-stream` has returned the end of the body, and always in a server.
 
+.. function:: http2-stream-window
+
+   Returns how many bytes of a body :func:`write-stream` could send now without waiting for the other side
+   to allow more.
+
+   :signature: http2-stream-window *stream* => *nbytes*
+   :parameter stream: An instance of :class:`<http2-stream>`.
+   :value nbytes: An :drm:`<integer>`.
+
 .. function:: expect-stream-bytes
 
    Says how long the body should be, from the ``Content-Length`` field. The stream is reset if that turns

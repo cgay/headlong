@@ -44,6 +44,13 @@ Servers
      response, so slow handlers, large request bodies and clients that are slow to receive all keep
      workers busy. When none is free, requests wait. Idle connections don't use a worker. The
      default is 100.
+   :keyword http2-direct?: Whether the threads that read HTTP/2 connections may call handlers. The default
+     is :drm:`#f`, which means that they give every request to a worker. With :drm:`#t` they call the
+     handler themselves if the connection has no other requests and the request has no body, which is
+     faster if there is little to do. But if a handler is slow, for example because it waits for a
+     database, the server doesn't notice anything else on the same connection until it has finished,
+     including other requests. Up to 8 threads do this, in addition to the workers. Waiting for the
+     client to receive a response isn't a problem.
    :keyword idle-timeout: How long to keep a connection open when there is no request. The default
      is 60 seconds.
    :keyword head-timeout: How long the client may take to send the whole head of a request, once

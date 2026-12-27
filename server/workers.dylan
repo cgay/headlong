@@ -21,6 +21,8 @@ define sealed class <worker-pool> (<object>)
   // Workers that are waiting for work, or have been released but not yet run.
   slot %idle-count :: <integer> = 0;
   slot %stopping? :: <boolean> = #f;
+  // In the pool for HTTP/2, how many workers are handling requests. See run-directly.
+  slot %direct-count :: <integer> = 0;
 end class;
 
 define method initialize (pool :: <worker-pool>, #key) => ()

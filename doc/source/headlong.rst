@@ -62,6 +62,10 @@ configuration file.
      - The most threads to use for handling requests. The default is 100.
    * - ``http2``
      - Whether clients that use TLS may use HTTP/2. The default is ``true``.
+   * - ``http2-direct``
+     - Whether the threads that read HTTP/2 connections may handle requests, which makes small files
+       faster. The other requests on a connection then have to wait if reading a file is slow, so don't
+       use it for files on a network, for example. The default is ``false``.
    * - ``log-level``
      - What to write to standard error: ``"trace"``, ``"debug"``, ``"info"``, ``"warning"`` or
        ``"error"``. The default is ``"info"``.

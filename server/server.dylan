@@ -22,6 +22,9 @@ define sealed class <http-server> (<router>)
     init-keyword: maximum-connections:;
   constant slot %maximum-workers :: <integer> = 100,
     init-keyword: workers:;
+  // Whether the threads that read HTTP/2 connections may call handlers.
+  constant slot %http2-direct? :: <boolean> = #f,
+    init-keyword: http2-direct?:;
 
   // Timeouts, in seconds. #f means wait forever.
   constant slot %idle-timeout :: <timeout> = 60,

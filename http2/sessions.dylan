@@ -389,6 +389,14 @@ define function write-stream
   end;
 end function;
 
+// How much data write-stream could send now without waiting.
+define function http2-stream-window (stream :: <http2-stream>) => (nbytes :: <integer>)
+  let session = stream.%session;
+  with-lock (session.%lock)
+    max(0, min(stream.%send-window, session.%send-window))
+  end
+end function;
+
 // Return how much data can be sent now, up to `wanted`, and take that from the windows. Returns 0
 // if there is no space and `wait?` is false.
 define function reserve-window
