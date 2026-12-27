@@ -18,14 +18,25 @@ Synopsis: The state of a connection and its streams (RFC 9113, sections 5 and 6)
 // exported functions that can signal errors use call-without-locks.
 
 
-// How much may be received before the application reads it, for a connection and for each stream.
+// How much may be received before the application reads it, at first, for a connection and for
+// each stream.
 define constant $connection-window :: <integer> = 512 * 1024;
 define constant $stream-window :: <integer> = 128 * 1024;
+
+// No more than a window can arrive in each round trip, so if that takes long these are too small
+// for large bodies. See grow-windows. This is the most for a stream, and a connection may have
+// twice as much. It's less in a server, because that may have many clients, and doesn't trust
+// them.
+define constant $client-maximum-window :: <integer> = 4 * 1024 * 1024;
+define constant $server-maximum-window :: <integer> = 1024 * 1024;
 
 // A client doesn't read the response until it has sent the request, but some servers send it
 // while they read the request. If the window became full they would both wait for ever, so while
 // a client is sending, it accepts this much more than the window.
 define constant $early-response-bytes :: <integer> = 4 * 1024 * 1024;
+
+// The most to keep in one buffer.
+define constant $maximum-part :: <integer> = 128 * 1024;
 
 // The windows until something changes them.
 define constant $default-window :: <integer> = 65535;
@@ -95,6 +106,8 @@ define sealed class <http2-session> (<object>)
   slot %send-window :: <integer> = $default-window;
   slot %initial-send-window :: <integer> = $default-window;
   slot %receive-window :: <integer> = $connection-window;
+  // What %receive-window is when everything has been read.
+  slot %window-size :: <integer> = $connection-window;
   // How much of the window has been read but not given back.
   slot %credit :: <integer> = 0;
   // If the other side changed the size of the encoder's table, the smallest and the latest.
@@ -128,6 +141,11 @@ define sealed class <http2-stream> (<object>)
     required-init-keyword: send-window:;
   slot %receive-window :: <integer> = $stream-window;
   slot %credit :: <integer> = 0;
+  // These are for grow-windows: how much has been read since the last time, and whether the
+  // application had to wait for any of it.
+  slot %window-size :: <integer> = $stream-window;
+  slot %read-count :: <integer> = 0;
+  slot %waited? :: <boolean> = #f;
   // Made when a thread first waits. Call release-all on this only after releasing the lock. See
   // %changed in <http-server>.
   slot %changed :: false-or(<notification>) = #f;
@@ -146,10 +164,16 @@ define sealed class <http2-stream> (<object>)
   slot http2-stream-trailers :: <sequence> = #[];
   slot %received-count :: <integer> = 0;
   slot %expected-count :: false-or(<integer>) = #f;
-  // The part of the body that hasn't been read. This and the one that was read last are exchanged.
+  // The parts of the body that haven't been read, oldest first, and their total size. The last is
+  // %incoming, and those before it are in %full, which is made when it's needed. It would be
+  // harder to find memory for one large buffer.
+  slot %full :: false-or(<deque>) = #f;
   slot %incoming :: false-or(<byte-buffer>) = #f;
+  slot %unread-count :: <integer> = 0;
+  // The part that was read last, and one to use again.
   slot %current :: false-or(<byte-buffer>) = #f;
-  // How much of %incoming has already been added to the windows again.
+  slot %spare :: false-or(<byte-buffer>) = #f;
+  // How much of what hasn't been read has already been added to the windows again.
   slot %early-credit :: <integer> = 0;
 end class;
 
@@ -582,11 +606,12 @@ end function;
 
 // Nobody will read what has been received, so let the other side send that much more.
 define function discard-incoming (stream :: <http2-stream>) => ()
-  let incoming = stream.%incoming;
-  if (incoming)
-    add-credit(stream.%session, incoming.byte-buffer-count - stream.%early-credit);
+  if (stream.%unread-count > 0)
+    add-credit(stream.%session, stream.%unread-count - stream.%early-credit);
     stream.%early-credit := 0;
-    incoming.byte-buffer-count := 0;
+    stream.%unread-count := 0;
+    stream.%full := #f;
+    stream.%incoming := #f;
   end;
 end function;
 
@@ -602,7 +627,7 @@ end function;
 // Let the other side send this much more on the connection.
 define function add-credit (session :: <http2-session>, count :: <integer>) => ()
   let credit = session.%credit + count;
-  if (credit >= ash($connection-window, -1))
+  if (credit >= ash(session.%window-size, -1))
     put-integer-frame(session.%control, $window-update-frame, 0, credit);
     session.%receive-window := session.%receive-window + credit;
     credit := 0;
@@ -612,13 +637,42 @@ end function;
 
 define function add-stream-credit (stream :: <http2-stream>, count :: <integer>) => ()
   let credit = stream.%credit + count;
-  if (credit >= ash($stream-window, -1) & ~stream.%remote-ended? & ~stream.%reset?)
+  if (credit >= ash(stream.%window-size, -1) & ~stream.%remote-ended? & ~stream.%reset?)
     put-integer-frame(stream.%session.%control, $window-update-frame, stream.http2-stream-id,
                       credit);
     stream.%receive-window := stream.%receive-window + credit;
     credit := 0;
   end;
   stream.%credit := credit;
+end function;
+
+// Called when the application has read `count` bytes. If it reads faster than the body arrives,
+// the window may be what limits that, so double it each time that much has been read. If the
+// application is the slower one, a larger window would only use more memory. The lock must be
+// held.
+define function grow-windows (stream :: <http2-stream>, count :: <integer>) => ()
+  stream.%read-count := stream.%read-count + count;
+  let size = stream.%window-size;
+  if (stream.%read-count >= size)
+    let session = stream.%session;
+    let maximum = if (session.client-side?)
+                    $client-maximum-window
+                  else
+                    $server-maximum-window
+                  end;
+    if (stream.%waited? & size < maximum & ~stream.%remote-ended?)
+      let new-size = min(2 * size, maximum);
+      stream.%window-size := new-size;
+      add-stream-credit(stream, new-size - size);
+      let session-size = session.%window-size;
+      if (session-size < 2 * new-size)
+        session.%window-size := 2 * new-size;
+        add-credit(session, 2 * new-size - session-size);
+      end;
+    end;
+    stream.%read-count := 0;
+    stream.%waited? := #f;
+  end;
 end function;
 
 // The largest number that a client may use.
@@ -677,8 +731,7 @@ end function;
 define function stream-bytes-available?
     (stream :: <http2-stream>) => (available? :: <boolean>)
   with-lock (stream.%session.%lock)
-    let incoming = stream.%incoming;
-    (incoming & incoming.byte-buffer-count > 0) | stream.%remote-ended? | stream.%reset?
+    stream.%unread-count > 0 | stream.%remote-ended? | stream.%reset?
       | stream.%session.%input-ended?
   end
 end function;
@@ -744,6 +797,43 @@ define function read-stream
   end
 end function;
 
+// Make the oldest part that hasn't been read the current one, and return it. There must be one.
+// The lock must be held.
+define function take-oldest-part (stream :: <http2-stream>) => (part :: <byte-buffer>)
+  let old = stream.%current;
+  if (old)
+    old.byte-buffer-count := 0;
+    stream.%spare := old;
+  end;
+  let full = stream.%full;
+  stream.%current := if (full & ~empty?(full))
+                       pop(full)
+                     else
+                       let incoming = stream.%incoming;
+                       stream.%incoming := #f;
+                       incoming
+                     end
+end function;
+
+// Add to the parts that haven't been read. The lock must be held.
+define function add-incoming
+    (stream :: <http2-stream>, data :: <byte-vector>, bpos :: <integer>, epos :: <integer>) => ()
+  let nbytes = epos - bpos;
+  let incoming = stream.%incoming;
+  if (incoming & incoming.byte-buffer-count + nbytes > $maximum-part)
+    push-last(stream.%full | (stream.%full := make(<deque>)), incoming);
+    incoming := #f;
+  end;
+  if (~incoming)
+    // This is often the whole body. If not the buffer grows.
+    incoming := stream.%spare | make(<byte-buffer>, size: nbytes);
+    stream.%spare := #f;
+    stream.%incoming := incoming;
+  end;
+  put-bytes(incoming, data, bpos, epos);
+  stream.%unread-count := stream.%unread-count + nbytes;
+end function;
+
 // Return the next part of the body, or #f if it has ended, and whether that is all of it.
 define function next-buffer
     (stream :: <http2-stream>, deadline :: false-or(<integer>))
@@ -751,24 +841,26 @@ define function next-buffer
   let session = stream.%session;
   with-lock (session.%lock)
     iterate loop ()
-      let incoming = stream.%incoming;
       if (stream.%reset? | (session.%failed? & ~stream.%remote-ended?))
         stream-error(stream);
-      elseif (incoming & incoming.byte-buffer-count > 0)
-        let next = stream.%current;
-        if (next)
-          next.byte-buffer-count := 0;
-        end;
-        stream.%incoming := next;
-        stream.%current := incoming;
-        let credit = incoming.byte-buffer-count - stream.%early-credit;
-        stream.%early-credit := 0;
+      elseif (stream.%unread-count > 0)
+        let next = take-oldest-part(stream);
+        let count = next.byte-buffer-count;
+        stream.%unread-count := stream.%unread-count - count;
+        let early = min(count, stream.%early-credit);
+        stream.%early-credit := stream.%early-credit - early;
+        let credit = count - early;
         add-credit(session, credit);
         add-stream-credit(stream, credit);
-        values(incoming, stream.%remote-ended?)
+        grow-windows(stream, count);
+        values(next, stream.%remote-ended? & stream.%unread-count == 0)
       elseif (stream.%remote-ended?)
         values(#f, #t)
       else
+        // Waiting for the start doesn't say anything about the window.
+        if (stream.%received-count > 0)
+          stream.%waited? := #t;
+        end;
         wait-for-change(stream, deadline, "the body didn't arrive in time");
         loop()
       end
@@ -997,12 +1089,9 @@ define function receive-data
         add-stream-credit(stream, total - count);
       end;
       if (count > 0)
-        // This is often the whole body. If not the buffer grows.
-        let incoming = stream.%incoming
-                         | (stream.%incoming := make(<byte-buffer>, size: count));
-        put-bytes(incoming, data, bpos, epos);
+        add-incoming(stream, data, bpos, epos);
         if (session.client-side? & ~stream.%local-ended?
-              & incoming.byte-buffer-count <= $early-response-bytes)
+              & stream.%unread-count <= $early-response-bytes)
           stream.%early-credit := stream.%early-credit + count;
           add-credit(session, count);
           add-stream-credit(stream, count);

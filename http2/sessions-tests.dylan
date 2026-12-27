@@ -849,6 +849,105 @@ define test test-client-receive-window ()
   assert-equal(#("WINDOW_UPDATE 1/0 65536"), sent(test));
 end test;
 
+// Large bodies are kept in several parts.
+define test test-body-parts ()
+  let test = make-client-session();
+  let stream = send-get(test, end?: #f);
+  input-response(test, 1, 4, ":status", "200");
+  // Until the request has been sent, more may arrive than fits in the window.
+  for (i from 0 below 100)
+    input-frame(test, 0, if (i == 99) $end-stream else 0 end, 1, bytes(10000, fill: i));
+  end;
+  let (count, wrong-count, part-count)
+    = iterate loop (count = 0, wrong-count = 0, part-count = 0)
+        let (data, bpos, epos, last?) = read-stream(stream);
+        for (i :: <integer> from bpos below epos)
+          if (data[i] ~== floor/(count + i - bpos, 10000))
+            wrong-count := wrong-count + 1;
+          end;
+        end;
+        let count = count + epos - bpos;
+        assert-equal(count == 1000000, last?);
+        if (last?)
+          values(count, wrong-count, part-count + 1)
+        else
+          loop(count, wrong-count, part-count + 1)
+        end
+      end;
+  assert-equal(1000000, count);
+  assert-equal(0, wrong-count);
+  assert-true(part-count > 4, "there were %d parts", part-count);
+end test;
+
+// Send as much as the window allows, several times, and return how much that was each time. If
+// `fast?` is true, the application looks for more before it has arrived, so it seems to be faster
+// than the network.
+define function window-sizes
+    (test :: <test-session>, stream :: <http2-stream>, rounds :: <integer>, fast? :: <boolean>)
+ => (sizes :: <sequence>)
+  let window = 131072;
+  let sizes = make(<stretchy-vector>);
+  for (round from 0 below rounds)
+    add!(sizes, window);
+    iterate loop (first? = #t)
+      if (window > 0)
+        let nbytes = min(window, 16384);
+        input-frame(test, 0, 0, 1, bytes(nbytes));
+        window := window - nbytes;
+        if (first? & fast?)
+          read-stream(stream);
+          assert-signals(<socket-timeout-error>, read-stream(stream, timeout: 0.001),
+                         "no more data in time is an error");
+        end;
+        loop(#f);
+      end;
+    end;
+    while (stream-bytes-available?(stream))
+      read-stream(stream);
+    end;
+    for (frame in sent-frames(test))
+      assert-equal(8, frame.frame-type);
+      if (frame.frame-id == 1)
+        window := window + get-integer(frame.frame-payload, 0, 4);
+      end;
+    end;
+  end;
+  // One more byte than the window is an error.
+  while (window >= 0)
+    let nbytes = min(window + 1, 16384);
+    input-frame(test, 0, 0, 1, bytes(nbytes));
+    window := window - nbytes;
+  end;
+  assert-true(member?("RST_STREAM 1/0 3", sent(test), test: \=));
+  sizes
+end function;
+
+// The windows become larger only if the application waits for data.
+define test test-growing-windows ()
+  local
+    method client-sizes (rounds, fast?)
+      let test = make-client-session();
+      let stream = send-get(test);
+      sent-frames(test);
+      input-response(test, 1, 4, ":status", "200");
+      window-sizes(test, stream, rounds, fast?)
+    end,
+    method server-sizes (rounds, fast?)
+      let test = make-test-session();
+      window-sizes(test, input-request(test, 1, end?: #f), rounds, fast?)
+    end,
+    // What has been read is given back only when there's enough of it, so a window may be smaller.
+    method check-largest (sizes, largest)
+      let size = reduce1(max, sizes);
+      assert-true(size > floor/(largest, 2) & size <= largest, "the largest of %= is about %d",
+                  sizes, largest);
+    end;
+  check-largest(client-sizes(12, #t), 4 * 1024 * 1024);
+  check-largest(server-sizes(12, #t), 1024 * 1024);
+  check-largest(client-sizes(6, #f), 131072);
+  check-largest(server-sizes(6, #f), 131072);
+end test;
+
 // A stream that was made before the setting arrived has the same window as others.
 define test test-client-send-window ()
   let test = make-client-session();

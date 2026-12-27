@@ -291,7 +291,7 @@ For the server, every change is also checked with `h2spec <https://github.com/su
      - ``test-maximum-streams``
    * - RFC 9113, 5.2 and 6.9
      - Flow control, in both directions, including a change that makes a window negative.
-     - ``test-receive-windows``, ``test-send-windows``, ``test-http2-large-upload``
+     - ``test-receive-windows``, ``test-growing-windows``, ``test-send-windows``, ``test-http2-large-upload``
    * - RFC 9113, 6.8
      - A server that is closing a connection should send GOAWAY, and finish what it accepted.
      - ``test-close-session``, ``test-http2-stop-server``

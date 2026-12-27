@@ -22,12 +22,14 @@ It's a good choice, and allowing it is a good default, when:
 
 HTTP/1.1 is a better choice when:
 
-* **Large bodies are sent over a connection with a long delay.** The client and server each accept only 128
-  KB of a body before the other side has to wait for a reply, so each body is limited to about 128 KB for
-  every round trip. If that takes 50 milliseconds, this is about 2.5 MB per second, however fast the network
-  is, and all the bodies on one connection together are limited to four times that. It applies to what the
-  http-client library downloads and to what is uploaded to the http-server library. What the server sends is
-  limited by the client, and browsers usually accept more. HTTP/1.1 has no such limit.
+* **Large bodies are sent over a connection with a long delay.** The client and server each accept only part
+  of a body before the other side has to wait for a reply. For each body this starts at 128 KB for every
+  round trip, and doubles while the application is waiting for more, up to 4 MB in the http-client library
+  and 1 MB in the http-server library. So it takes several round trips until a transfer is fast. In a test
+  in which a round trip took 50 milliseconds, HTTP/2 downloaded a body of 4 MB at about a quarter of the
+  speed of HTTP/1.1, and one of 40 MB at about a third. This applies to what the http-client library
+  downloads and to what is uploaded to the http-server library. What the server sends is limited by the
+  client.
 * **Very many small requests are made over a fast network**, for example between programs on the same
   computer. Sharing a connection takes more processor time. In a test with the client and server on one
   computer, HTTP/2 reached about half to two thirds as many requests per second as HTTP/1.1.
@@ -119,6 +121,9 @@ HTTP/2 is used for any ``https`` URL if the server allows it. To get the most fr
                        urls);
      do(join-thread, threads);
 
+  If a client hasn't used a server before, it doesn't know yet whether that allows HTTP/2, so requests that
+  start at the same time may each open a connection. To avoid that, make one request first.
+
 * If you need only the start of a large response, use :macro:`with-http-response` and leave it early. The
   server is told not to send the rest.
 
@@ -155,6 +160,6 @@ What isn't supported
 * HTTP/2 without TLS.
 * Server push. The client tells servers not to use it, and most browsers no longer support it.
 * Priorities. The server ignores what clients say about which responses are more important.
-* Choosing the size of the flow control windows, which cause the limit for large bodies above.
+* Choosing the size of the flow control windows, which are what limits large bodies as described above.
 
 The :doc:`http2` has the parts that the client and server share. Applications don't usually need it.
