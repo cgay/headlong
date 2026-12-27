@@ -583,39 +583,36 @@ define test test-http2-continue ()
      end);
 end test;
 
-// Return how long it takes to receive the reply to a PING during a request that takes half a
-// second.
-define function seconds-behind-slow-request (direct? :: <boolean>) => (seconds :: <real>)
-  let seconds = #f;
+// Whether a PING that is sent after a slow request gets a reply only when that has finished.
+define function ping-waits-for-slow-request? (direct? :: <boolean>) => (waits? :: <boolean>)
+  let finished? = #f;
+  let waits? = #f;
   call-with-http2
     (method (server)
        add-hello(server);
        add-route(server, "/slow", method (request, response)
-                                    sleep(0.5);
+                                    sleep(1);
+                                    finished? := #t;
                                     write(response, "done");
                                   end);
      end,
      method (client)
        http2-reply-to(client, "/hello");
        let slow = send-request(client, "GET", "/slow", #[]);
-       sleep(0.1);
-       seconds := elapsed-seconds(method ()
-                                    send-frame(client, $ping, 0, 0, "12345678");
-                                    receive-frame-of-type(client, $ping);
-                                  end);
+       send-frame(client, $ping, 0, 0, "12345678");
+       receive-frame-of-type(client, $ping);
+       waits? := finished?;
        assert-equal("done", receive-http2-reply(client, slow).reply-body);
        assert-equal("Hello, world!", http2-reply-to(client, "/hello").reply-body);
      end,
      http2-direct?: direct?);
-  seconds
+  waits?
 end function;
 
 // If the thread that reads also handles requests, nothing is read during a slow one.
 define test test-http2-direct-slow-handler ()
-  let seconds = seconds-behind-slow-request(#f);
-  assert-true(seconds < 0.3, "without http2-direct?: a ping took %s seconds", seconds);
-  let seconds = seconds-behind-slow-request(#t);
-  assert-true(seconds > 0.3, "with http2-direct?: a ping took %s seconds", seconds);
+  assert-false(ping-waits-for-slow-request?(#f), "without http2-direct?: a ping doesn't wait");
+  assert-true(ping-waits-for-slow-request?(#t), "with http2-direct?: a ping waits");
 end test;
 
 // A thread that reads and also has to wait for a larger window lets another thread read.
