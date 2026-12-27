@@ -4,6 +4,8 @@ define library http2
   use common-dylan;
   use http-shared;
   use io;
+  use sockets;
+  use time;
   use uncommon-dylan;
 
   export
@@ -22,7 +24,48 @@ define module http2
     <hpack-encoder>,
       hpack-encoder-table-size, hpack-encoder-table-size-setter,
     put-header-field,
-    start-header-block;
+    start-header-block,
+
+    // Errors
+    <http2-error>,
+      http2-error-code,
+    <http2-stream-error>,
+    $http2-no-error,
+    $http2-protocol-error,
+    $http2-internal-error,
+    $http2-flow-control-error,
+    $http2-settings-timeout,
+    $http2-stream-closed,
+    $http2-frame-size-error,
+    $http2-refused-stream,
+    $http2-cancel,
+    $http2-compression-error,
+    $http2-connect-error,
+    $http2-enhance-your-calm,
+    $http2-inadequate-security,
+    $http2-http-1-1-required,
+
+    // Sessions
+    <http2-session>,
+      http2-session-active-count,
+      http2-session-closing?,
+    close-session,
+    end-session-input,
+    fail-session,
+    flush-session,
+    process-session-input,
+    session-output-waiting?,
+    start-session,
+
+    // Streams
+    <http2-stream>,
+      http2-stream-ended?,
+      http2-stream-id,
+    expect-stream-bytes,
+    read-stream,
+    release-stream,
+    reset-stream,
+    write-stream;
 end module;
 
 // The implementation. Names exported from here are only for use by the test suite.
@@ -31,16 +74,27 @@ define module http2-internals
     import: { <byte>, copy-bytes };
   use common-dylan;
   use http-shared;
+  use sockets,
+    import: { <bytes>, <socket-timeout-error> };
   use streams,
     import: { <byte-character> };
+  use threads;
+  use time,
+    import: { monotonic-nanoseconds };
 
   use http2;
 
   export
+    $connection-window,
+    $maximum-control-bytes,
     $static-table,
+    $stream-window,
     decode-huffman,
     decode-integer,
+    get-integer,
     huffman-size,
+    put-frame-header,
     put-hpack-integer,
-    put-huffman;
+    put-huffman,
+    put-uint;
 end module;

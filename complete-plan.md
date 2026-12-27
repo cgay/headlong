@@ -133,7 +133,8 @@ TLS belongs with sockets, not with HTTP: other protocols can use it, and the har
 descriptors, waiting and deadlines. A new wrapper is needed because Open Dylan's `ssl-network` is
 built on its own `network` library and exports no certificate verification or ALPN functions.
 
-HTTPS depends on this work, but plain HTTP does not.
+**Decided:** the HTTP libraries use `tls-sockets` directly, so programs that use only plain HTTP need
+OpenSSL too. HTTPS is so widely used that separate add-on libraries are not worth it.
 
 | Sockets side                                      | HTTP side                                  |
 |---------------------------------------------------|--------------------------------------------|

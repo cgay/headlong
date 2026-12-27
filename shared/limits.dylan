@@ -33,6 +33,11 @@ define function http-limits-body-bytes
   limits.%body-bytes
 end function;
 
+define function http-limits-head-bytes
+    (limits :: <http-limits>) => (nbytes :: <integer>)
+  limits.%head-bytes
+end function;
+
 define constant $default-limits :: <http-limits> = make(<http-limits>);
 
 define function check-body-size

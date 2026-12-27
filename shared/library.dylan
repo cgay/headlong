@@ -88,6 +88,7 @@ define module http-shared
     // Limits
     <http-limits>,
       http-limits-body-bytes,
+      http-limits-head-bytes,
 
     // Message heads
     <message-head>,

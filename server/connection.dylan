@@ -7,27 +7,17 @@ define constant <connection-phase>
            #"head",             // Reading or parsing the head of a request
            #"handling");        // Everything from then until the end of the response
 
-// Everything here is used by one thread at a time, except that stop-server looks at %phase. That
-// thread is a worker, unless the connection is waiting in the poller.
-define sealed class <connection> (<object>)
+// One request at a time and the response to it. In HTTP/1.1 the connection itself is one of
+// these. In HTTP/2 there are several for each connection, which are instances of
+// <http2-exchange>.
+define sealed abstract primary class <exchange> (<object>)
   constant slot %server :: <http-server>,
     required-init-keyword: server:;
-  slot %socket :: <client-socket>,
-    required-init-keyword: socket:;
-  // If this isn't #f, TLS must be started before anything else, and then this is set to #f.
-  slot %tls-context :: false-or(<tls-server-context>) = #f,
-    init-keyword: tls-context:;
   constant slot %client-address :: <byte-string>,
     required-init-keyword: client-address:;
   // Determines which buffer of the access log is used.
   constant slot %shard-number :: <integer>,
     required-init-keyword: shard-number:;
-  slot %phase :: <connection-phase> = #"idle";
-  // While waiting for a request or the rest of its head, when to give up, in milliseconds, or #f
-  // to wait forever.
-  slot %deadline :: false-or(<integer>) = #f;
-  // Whether the poller has just said that there is input, or that the deadline has passed.
-  slot %polled? :: <boolean> = #f;
   // The request and response, and the buffers they use, are reused for each request.
   slot %request :: <request>;
   slot %response :: <response>;
@@ -36,17 +26,35 @@ define sealed class <connection> (<object>)
   // in the connection from any other errors that a handler signals.
   slot %input-ok? :: <boolean> = #t;
   slot %output-ok? :: <boolean> = #t;
+end class;
+
+define method initialize (exchange :: <exchange>, #key) => ()
+  next-method();
+  exchange.%request := make(<request>,
+                            connection: exchange,
+                            head: make(<request-head>, limits: exchange.%server.%limits));
+  exchange.%response := make(<response>, connection: exchange);
+end method;
+
+// Everything here is used by one thread at a time, except that stop-server looks at %phase. That
+// thread is a worker, unless the connection is waiting in the poller.
+define sealed class <connection> (<exchange>)
+  slot %socket :: <client-socket>,
+    required-init-keyword: socket:;
+  // If this isn't #f, TLS must be started before anything else, and then this is set to #f.
+  slot %tls-context :: false-or(<tls-server-context>) = #f,
+    init-keyword: tls-context:;
+  // Set if the client chooses HTTP/2. Then the rest of this file doesn't apply.
+  slot %http2 :: false-or(<http2-connection>) = #f;
+  slot %phase :: <connection-phase> = #"idle";
+  // While waiting for a request or the rest of its head, when to give up, in milliseconds, or #f
+  // to wait forever.
+  slot %deadline :: false-or(<integer>) = #f;
+  // Whether the poller has just said that there is input, or that the deadline has passed.
+  slot %polled? :: <boolean> = #f;
   // Whether the client may still be sending when the connection is closed.
   slot %linger? :: <boolean> = #f;
 end class;
-
-define method initialize (conn :: <connection>, #key) => ()
-  next-method();
-  conn.%request := make(<request>,
-                        connection: conn,
-                        head: make(<request-head>, limits: conn.%server.%limits));
-  conn.%response := make(<response>, connection: conn);
-end method;
 
 define inline function unconsumed-bytes
     (buffer :: <socket-buffer>) => (nbytes :: <integer>)
@@ -130,6 +138,7 @@ end function;
 define constant <next-step>
   = one-of(#"request",          // Handle the request, whose head has been received
            #"wait",             // Give it to the poller until there is more input
+           #"http2",            // Start reading frames
            #"close");
 
 define function prepare-connection (conn :: <connection>) => ()
@@ -180,13 +189,16 @@ define function start-connection-tls (conn :: <connection>) => (next :: <next-st
       conn.%socket := sock;
       conn.%tls-context := #f;
       let protocol = sock.tls-protocol;
-      if (protocol & protocol ~= "http/1.1")
-        report-error(server, "the TLS context of a listener has the protocol %=, but only"
-                       " \"http/1.1\" is supported", protocol);
-        #"close"
-      else
-        set-idle(conn);
+      set-idle(conn);
+      if (~protocol | protocol = "http/1.1")
         #"request"
+      elseif (protocol = "h2")
+        start-http2(conn);
+        #"http2"
+      else
+        report-error(server, "the TLS context of a listener has the protocol %=, but only \"h2\""
+                       " and \"http/1.1\" are supported", protocol);
+        #"close"
       end
     exception (err :: <socket-error>)
       // This is usually the client's fault, and there may be many of these.
@@ -329,7 +341,7 @@ define function brief-timeout (conn :: <connection>) => (timeout :: <double-floa
   let deadline = conn.%deadline;
   conn.%polled? := #f;
   let milliseconds
-    = if (polled? | work-waiting?(conn.%server.%workers))
+    = if (polled? | work-waiting?(conn.connection-workers))
         0
       elseif (deadline)
         max(0, min($brief-milliseconds, deadline - monotonic-milliseconds()))
@@ -375,25 +387,13 @@ define function recover-from-error
       #f;
     #"handling" =>
       if (conn.%input-ok? & conn.%output-ok?)
-        let status-error? = instance?(err, <http-status-error>) & ~response.%started?;
-        if (~status-error?)
-          report-error(conn.%server, "error in the handler for %s %s: %s",
-                       conn.%request.request-method, conn.%request.request-path,
-                       error-message(err));
-        end;
         // If some of the response has been sent, the only way to tell the client that it isn't
         // complete is to close the connection without ending it.
-        if (response.%started?)
+        if (replace-response(conn, err))
+          finish-request(conn)
+        else
           log-request(conn);
           #f
-        else
-          if (status-error?)
-            set-error-response(response, err.http-status-error-status,
-                               message: error-message(err));
-          else
-            set-error-response(response, $status-internal-server-error);
-          end;
-          finish-request(conn)
         end
       else
         respond-to-input-error(conn, err);
@@ -405,13 +405,37 @@ define function recover-from-error
   end select
 end function;
 
+// Respond to an error in a handler, and log it if it's a mistake there. Returns #f if it's too
+// late for another response.
+define function replace-response
+    (exchange :: <exchange>, err :: <error>) => (replaced? :: <boolean>)
+  let request = exchange.%request;
+  let response = exchange.%response;
+  let status-error? = instance?(err, <http-status-error>) & ~response.%started?;
+  if (~status-error?)
+    report-error(exchange.%server, "error in the handler for %s %s: %s",
+                 request.request-method, request.request-path, error-message(err));
+  end;
+  if (~response.%started?)
+    if (status-error?)
+      set-error-response(response, err.http-status-error-status, message: error-message(err));
+    else
+      set-error-response(response, $status-internal-server-error);
+    end;
+    #t
+  end
+end function;
+
+define function input-error-status (err :: <error>) => (status :: false-or(<integer>))
+  select (err by instance?)
+    <http-parse-error> => err.http-parse-error-status;
+    <socket-timeout-error> => $status-request-timeout;
+    otherwise => #f;            // The client has gone away.
+  end
+end function;
+
 define function respond-to-input-error (conn :: <connection>, err :: <error>) => ()
-  let status = select (err by instance?)
-                 <http-parse-error> => err.http-parse-error-status;
-                 <socket-timeout-error> => $status-request-timeout;
-                 // The client has gone away.
-                 otherwise => #f;
-               end;
+  let status = input-error-status(err);
   let response = conn.%response;
   if (status & conn.%output-ok? & ~response.%started?)
     // The next request can't be found, so this must be the last.

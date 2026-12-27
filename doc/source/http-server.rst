@@ -70,8 +70,10 @@ Servers
 
    :keyword required address: A :drm:`<string>` with the host and port. The usual port is 443.
    :keyword required context: An instance of ``<tls-server-context>``, from the ``tls-sockets``
-     library, which has the certificate. If it has ``protocols:``, that must be ``#("http/1.1")``. For
-     a server with several certificates, use ``add-server-name`` from the same library.
+     library, which has the certificate. Its ``protocols:`` should be ``#("h2", "http/1.1")``, or
+     ``#("http/1.1")`` not to allow HTTP/2, which is also the case without ``protocols:``. For a server
+     with several certificates, use ``add-server-name`` from the same library, and give all the contexts
+     the same protocols.
 
    For example, to serve the same things with and without TLS:
 
@@ -79,11 +81,16 @@ Servers
 
       let context = make(<tls-server-context>,
                          certificate-file: "cert.pem", key-file: "key.pem",
-                         protocols: #("http/1.1"));
+                         protocols: #("h2", "http/1.1"));
       let secure = make(<tls-listener>, address: "0.0.0.0:443", context: context);
       let server = make(<http-server>, listeners: list(secure, "0.0.0.0:80"));
 
    The server doesn't close the context.
+
+   Handlers work in the same way with HTTP/2, in which a client can send many requests at once on one
+   connection. No more than a quarter of the workers handle requests from the same connection at any time,
+   so that others get a turn. The rest of its requests wait. A connection may have 100 open requests, and
+   is closed only when it has had none for as long as ``idle-timeout``. HTTP/2 is available only with TLS.
 
 .. function:: http-server-ports
 

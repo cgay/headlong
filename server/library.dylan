@@ -5,6 +5,7 @@ define library http-server
   use collections;
   use common-dylan;
   use http-shared;
+  use http2;
   use io;
   use logging;
   use sockets;
@@ -119,6 +120,7 @@ define module http-server-internals
   use format,
     import: { format-to-string };
   use http-shared;
+  use http2;
   use locators,
     import: { <file-locator>, <locator> };
   use logging,

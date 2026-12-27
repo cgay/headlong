@@ -41,6 +41,7 @@ define sealed class <http-server> (<router>)
   constant slot %access-log :: false-or(<access-log>) = #f,
     init-keyword: access-log:;
   slot %workers :: <worker-pool>;
+  slot %http2-readers :: <worker-pool>;
   slot %poller :: <poller>;
 
   // The lock is for the slots below. It's used when a connection is opened or closed, but
@@ -68,7 +69,9 @@ define method initialize (server :: <http-server>, #key) => ()
   if (server.%maximum-workers < 1)
     server-error("workers: must be at least 1");
   end;
-  server.%workers := make(<worker-pool>, maximum: server.%maximum-workers);
+  server.%workers := make(<worker-pool>, maximum: server.%maximum-workers, serve: do-work);
+  server.%http2-readers
+    := make(<worker-pool>, maximum: $maximum-http2-readers, serve: run-http2-reader);
   server.%poller := make(<poller>,
                          ready: curry(continue-connection, server),
                          report: curry(report-error, server));
@@ -212,6 +215,7 @@ define function stop-server (server :: <http-server>, #key timeout :: <real> = 1
       close-connections(server, monotonic-milliseconds() + 1000, #t);
     end;
     stop-workers(server.%workers);
+    stop-workers(server.%http2-readers);
     stop-poller(server.%poller);
     if (server.%access-log)
       stop-access-log(server.%access-log);
@@ -329,7 +333,7 @@ define function add-connection
   let done? = #f;
   block ()
     prepare-connection(conn);
-    add-work(server.%workers, run-connection, conn);
+    add-work(server.%workers, conn);
     done? := #t;
   cleanup
     if (~done?)
@@ -342,22 +346,42 @@ end function;
 define function continue-connection (server :: <http-server>, conn :: <connection>) => ()
   conn.%polled? := #t;
   block ()
-    add-work(server.%workers, run-connection, conn);
+    add-work(conn.connection-workers, conn);
   exception (err :: <error>)
     report-error(server, "error starting a thread: %s", error-message(err));
-    close-connection(conn);
+    if (conn.%http2) end-http2-input(conn) else close-connection(conn) end;
   end;
 end function;
 
+// Return the pool that should be used when there is input.
+define inline function connection-workers (conn :: <connection>) => (pool :: <worker-pool>)
+  if (conn.%http2) conn.%server.%http2-readers else conn.%server.%workers end
+end function;
+
 // The function that workers call.
+define function do-work (work :: <object>) => ()
+  select (work by instance?)
+    <connection> => run-connection(work);
+    <http2-exchange> => run-http2-exchange(work);
+    <function> => work();
+  end;
+end function;
+
 define function run-connection (conn :: <connection>) => ()
   let next = #"close";
   block ()
     next := serve-connection(conn);
   cleanup
     // After it has been added to the poller, another worker may be using it.
-    if (next == #"close" | ~add-to-poller(conn.%server.%poller, conn))
-      close-connection(conn);
+    select (next)
+      #"http2" =>
+        continue-http2(conn);
+      #"wait" =>
+        if (~add-to-poller(conn.%server.%poller, conn))
+          close-connection(conn);
+        end;
+      otherwise =>
+        close-connection(conn);
     end;
   exception (err :: <socket-error>)
     #f                          // The client has gone away.

@@ -5,8 +5,8 @@ HTTP/2 library
 .. current-module:: http2
 
 The ``http2`` library has the parts of HTTP/2 that don't depend on whether it's used by a client or a
-server. So far that is only header compression (HPACK, :rfc:`7541`). The client and server don't
-support HTTP/2 yet.
+server: header compression (HPACK, :rfc:`7541`), and the frames and streams of a connection
+(:rfc:`9113`). The :doc:`http-server` uses it. The client doesn't support HTTP/2 yet.
 
 Header compression
 ------------------
@@ -120,3 +120,280 @@ field.
    :parameter #key sensitive?: If true, the value is never put in a table, by this encoder or by
      anything that forwards it, because it may be a secret that is easy to guess. This is always so for
      ``authorization`` and ``proxy-authorization``. The default is :drm:`#f`.
+
+Sessions
+--------
+
+A session is the state of one connection. It has no socket: one thread at a time, the reader, receives
+data and gives it to :func:`process-session-input`, and the session calls a function to send. The reader
+never has to wait for the network, but other threads may, in :func:`read-stream` and
+:func:`write-stream`. Those can be used by any number of threads at once, one for each stream.
+
+So far a session can only be the server's side of a connection.
+
+.. class:: <http2-session>
+   :sealed:
+
+   :superclasses: :drm:`<object>`
+
+   :keyword required send: A :drm:`<function>` that sends bytes. Its arguments are a ``<byte-vector>``
+     and the indexes of the first byte and after the last. It is called by one thread at a time, and
+     may signal an error, after which nothing more is sent.
+   :keyword required receive-request: A :drm:`<function>` that the reader calls with each new
+     :class:`<http2-stream>`, and a :drm:`<sequence>` of alternating names and values, or :drm:`#f` if
+     the header fields were too large. The fields aren't checked. It must not wait for anything that
+     needs the reader.
+   :keyword maximum-streams: How many streams may be open at once. More are refused. The default is 100.
+   :keyword maximum-head-bytes: The largest size of the header fields of a request, both before and after
+     decompression. The default is 65536.
+
+.. function:: start-session
+
+   Sends what must come first on a connection. Call this before using the session for anything else.
+
+   :signature: start-session *session* => ()
+   :parameter session: An instance of :class:`<http2-session>`.
+
+.. function:: process-session-input
+
+   Handles all the complete frames in a range of bytes. Only the reader may call this.
+
+   :signature: process-session-input *session* *data* *bpos* *epos* => *next*
+   :parameter session: An instance of :class:`<http2-session>`.
+   :parameter data: A ``<byte-vector>``.
+   :parameter bpos: The index of the first byte.
+   :parameter epos: The index after the last byte.
+   :value next: The index of the first byte that wasn't used, because it's in a frame that isn't complete. Pass it
+     again, along with more.
+
+   Afterward, call :func:`flush-session`. Signals :class:`<http2-error>` if the connection must be
+   closed.
+
+.. function:: session-output-waiting?
+
+   Returns whether there is anything for :func:`flush-session` to send.
+
+   :signature: session-output-waiting? *session* => *waiting?*
+   :parameter session: An instance of :class:`<http2-session>`.
+   :value waiting?: A :drm:`<boolean>`.
+
+.. function:: flush-session
+
+   Sends replies, such as acknowledgements, unless another thread is sending. In that case the other
+   thread sends them.
+
+   :signature: flush-session *session* => ()
+   :parameter session: An instance of :class:`<http2-session>`.
+
+.. function:: close-session
+
+   Says that no more streams will be accepted. Those that were accepted can still be used. This doesn't
+   send anything: call :func:`flush-session` afterward.
+
+   :signature: close-session *session* *code* => ()
+   :parameter session: An instance of :class:`<http2-session>`.
+   :parameter code: The reason, which is one of the :ref:`error codes <http2-error-codes>`.
+
+.. function:: end-session-input
+
+   Must be called when nothing more can be received. Threads that are waiting for the other side get
+   an error.
+
+   :signature: end-session-input *session* => ()
+   :parameter session: An instance of :class:`<http2-session>`.
+
+.. function:: fail-session
+
+   Must be called when nothing more can be received or sent. Any thread that uses a stream gets an
+   error.
+
+   :signature: fail-session *session* => ()
+   :parameter session: An instance of :class:`<http2-session>`.
+
+.. function:: http2-session-active-count
+
+   Returns the number of streams that haven't been released with :func:`release-stream`.
+
+   :signature: http2-session-active-count *session* => *count*
+   :parameter session: An instance of :class:`<http2-session>`.
+   :value count: An :drm:`<integer>`.
+
+.. function:: http2-session-closing?
+
+   Returns whether either side has said that there will be no more streams.
+
+   :signature: http2-session-closing? *session* => *closing?*
+   :parameter session: An instance of :class:`<http2-session>`.
+   :value closing?: A :drm:`<boolean>`.
+
+Streams
+-------
+
+.. class:: <http2-stream>
+   :sealed:
+
+   One request and its response. Sessions make these.
+
+   :superclasses: :drm:`<object>`
+
+.. function:: http2-stream-id
+
+   Returns the number that identifies a stream in its session.
+
+   :signature: http2-stream-id *stream* => *id*
+   :parameter stream: An instance of :class:`<http2-stream>`.
+   :value id: An :drm:`<integer>`.
+
+.. function:: http2-stream-ended?
+
+   Returns whether the other side has sent everything. Some of it may not have been read yet.
+
+   :signature: http2-stream-ended? *stream* => *ended?*
+   :parameter stream: An instance of :class:`<http2-stream>`.
+   :value ended?: A :drm:`<boolean>`.
+
+.. function:: expect-stream-bytes
+
+   Says how long the body should be, from the ``Content-Length`` field. The stream is reset if that turns
+   out to be wrong.
+
+   :signature: expect-stream-bytes *stream* *count* => *ok?*
+   :parameter stream: An instance of :class:`<http2-stream>`.
+   :parameter count: An :drm:`<integer>`.
+   :value ok?: A :drm:`<boolean>`. It is :drm:`#f` if the body has already ended, and had a different
+     length.
+
+.. function:: read-stream
+
+   Waits for more of the body, and allows the other side to send as much again.
+
+   :signature: read-stream *stream* #key *timeout* => *data* *bpos* *epos*
+   :parameter stream: An instance of :class:`<http2-stream>`.
+   :parameter #key timeout: How long to wait, in seconds. The default is :drm:`#f`, which means forever.
+   :value data: A ``<byte-vector>``. It is valid only until the next call for the same stream.
+   :value bpos: The index of the first byte of the new part.
+   :value epos: The index after the last byte. If this is the same as *bpos*, the body has ended.
+
+   Signals ``<socket-timeout-error>``, from the ``sockets`` library, if nothing arrives in time, and
+   :class:`<http2-stream-error>` if the stream was reset or the connection failed.
+
+.. function:: write-stream
+
+   Sends header fields, part of a body, or both.
+
+   :signature: write-stream *stream* *put-fields* *data* *bpos* *epos* *end?* #key *timeout* => ()
+   :parameter stream: An instance of :class:`<http2-stream>`.
+   :parameter put-fields: A :drm:`<function>`, or :drm:`#f` if there are no header fields. It is called with
+     another function, which it must call with the name and value of each field.
+   :parameter data: A ``<byte-vector>`` or :drm:`<byte-string>`.
+   :parameter bpos: The index of the first byte to send.
+   :parameter epos: The index after the last byte to send. This may be the same as *bpos*.
+   :parameter end?: Whether this is the end of the response.
+   :parameter #key timeout: How long to wait, in seconds, each time that the other side has to allow more data.
+     The default is :drm:`#f`, which means forever.
+
+   Signals the same errors as :func:`read-stream`.
+
+.. function:: reset-stream
+
+   Ends a stream early. Does nothing if both sides have finished with it.
+
+   :signature: reset-stream *stream* *code* => ()
+   :parameter stream: An instance of :class:`<http2-stream>`.
+   :parameter code: The reason, which is one of the :ref:`error codes <http2-error-codes>`.
+
+.. function:: release-stream
+
+   Must be called once for each stream, when it won't be used again. Until then it counts toward a limit,
+   even if the client reset it, so that a client can't make unlimited work by resetting streams.
+
+   :signature: release-stream *stream* => *count*
+   :parameter stream: An instance of :class:`<http2-stream>`.
+   :value count: The number of streams in the session that still haven't been released.
+
+Errors
+------
+
+.. class:: <http2-error>
+   :sealed:
+
+   Signalled when the other side does something that isn't allowed, and the connection must be closed.
+   Pass the code to :func:`close-session`.
+
+   :superclasses: ``<http-error>``
+
+.. function:: http2-error-code
+
+   Returns the code that says what is wrong.
+
+   :signature: http2-error-code *error* => *code*
+   :parameter error: An instance of :class:`<http2-error>`.
+   :value code: One of the :ref:`error codes <http2-error-codes>`.
+
+.. class:: <http2-stream-error>
+   :sealed:
+
+   Signalled when a stream can't be used any more, because either side reset it or the connection
+   failed.
+
+   :superclasses: ``<http-error>``
+
+.. _http2-error-codes:
+
+The error codes are integers, and are described in :rfc:`9113`, section 7.
+
+.. constant:: $http2-no-error
+
+   NO_ERROR
+
+.. constant:: $http2-protocol-error
+
+   PROTOCOL_ERROR
+
+.. constant:: $http2-internal-error
+
+   INTERNAL_ERROR
+
+.. constant:: $http2-flow-control-error
+
+   FLOW_CONTROL_ERROR
+
+.. constant:: $http2-settings-timeout
+
+   SETTINGS_TIMEOUT
+
+.. constant:: $http2-stream-closed
+
+   STREAM_CLOSED
+
+.. constant:: $http2-frame-size-error
+
+   FRAME_SIZE_ERROR
+
+.. constant:: $http2-refused-stream
+
+   REFUSED_STREAM
+
+.. constant:: $http2-cancel
+
+   CANCEL
+
+.. constant:: $http2-compression-error
+
+   COMPRESSION_ERROR
+
+.. constant:: $http2-connect-error
+
+   CONNECT_ERROR
+
+.. constant:: $http2-enhance-your-calm
+
+   ENHANCE_YOUR_CALM
+
+.. constant:: $http2-inadequate-security
+
+   INADEQUATE_SECURITY
+
+.. constant:: $http2-http-1-1-required
+
+   HTTP_1_1_REQUIRED

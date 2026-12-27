@@ -159,7 +159,7 @@ define function add-log-entry
 end function;
 
 // Add the current request to the access log, if there is one, and if it hasn't been already.
-define function log-request (conn :: <connection>) => ()
+define function log-request (conn :: <exchange>) => ()
   let log = conn.%server.%access-log;
   let request = conn.%request;
   if (log & ~request.%logged?)
@@ -191,8 +191,12 @@ define function put-log-entry
     put-escaped(entry, request.request-method);
     put-string(entry, " ");
     put-escaped(entry, request.request-target);
-    put-string(entry, " HTTP/1.");
-    put-integer(entry, request.%minor-version, 10);
+    if (response.http2?)
+      put-string(entry, " HTTP/2.0");
+    else
+      put-string(entry, " HTTP/1.");
+      put-integer(entry, request.%minor-version, 10);
+    end;
   else
     put-string(entry, "-");
   end;

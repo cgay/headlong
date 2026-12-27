@@ -146,3 +146,24 @@ define test test-serve-with-tls ()
                          end);
   assert-equal(0, status);
 end test;
+
+define test test-http2-option ()
+  let directory = test-temp-directory();
+  write-test-certificates(directory);
+  write-test-file("site/index.html", contents: "x");
+  for (option in #("", "http2 = true", "http2 = false"), expected in #("h2", "h2", "http/1.1"))
+    let file = write-config("[server]\nlog-level = 'error'", option, $listener-lines,
+                            "certificate = 'localhost.crt'\nkey = 'localhost.key'",
+                            "[[host]]\n[[host.directory]]\nurl = '/'\npath = 'site'");
+    run-headlong(list("--config", file),
+                 wait: method (server)
+                         let context = make(<tls-client-context>, verify?: #f,
+                                            protocols: #("h2", "http/1.1"));
+                         let sock = make(<tcp-client-socket>, address: "127.0.0.1",
+                                         port: server.http-server-ports[0], timeout: 5);
+                         with-socket (sock = start-tls(sock, context, host-name: "localhost"))
+                           assert-equal(expected, sock.tls-protocol, "%s", option);
+                         end;
+                       end);
+  end;
+end test;

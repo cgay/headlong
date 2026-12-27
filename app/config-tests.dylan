@@ -27,6 +27,7 @@ define test test-load-config ()
         log-level = "warning"
         access-log = "access.log"
         access-log-format = "common"
+        http2 = false
         [limits]
         max-connections = 10000
         request-head-bytes = 65536

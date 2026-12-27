@@ -13,3 +13,4 @@ Files: test-suite-library
        access-log-tests
        server-tests
        tls-tests
+       http2-tests

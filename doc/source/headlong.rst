@@ -60,6 +60,8 @@ configuration file.
      - Value
    * - ``workers``
      - The most threads to use for handling requests. The default is 100.
+   * - ``http2``
+     - Whether clients that use TLS may use HTTP/2. The default is ``true``.
    * - ``log-level``
      - What to write to standard error: ``"trace"``, ``"debug"``, ``"info"``, ``"warning"`` or
        ``"error"``. The default is ``"info"``.

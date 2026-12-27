@@ -13,7 +13,7 @@ idle-timeout-seconds = 60
 address = "127.0.0.1"
 port = 8080
 
-# For https. The paths are those of PEM files.
+# For https, which allows HTTP/2 too. The paths are those of PEM files.
 # [[listener]]
 # address = "127.0.0.1"
 # port = 8443

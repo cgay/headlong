@@ -1,14 +1,15 @@
 # headlong
 
 An HTTP client and server for [Dylan](https://opendylan.org). The client and server
-libraries support HTTP/1.1, with and without TLS, but not HTTP/2 yet. See [complete-plan.md](complete-plan.md).
+libraries support HTTP/1.1, with and without TLS. The server also supports HTTP/2, but the client
+doesn't yet. See [complete-plan.md](complete-plan.md).
 
 | Directory | Library       | Purpose                                        |
 |-----------|---------------|------------------------------------------------|
 | `shared`  | `http-shared` | Code shared by the client and server           |
 | `server`  | `http-server` | Server library                                 |
 | `client`  | `http-client` | Client library                                 |
-| `http2`   | `http2`       | Header compression for HTTP/2; not used by the client or server yet |
+| `http2`   | `http2`       | The parts of HTTP/2 that the client will share with the server |
 | `toml`    | `toml`        | TOML parser (will be moved to its own library) |
 | `app`     | `headlong`    | Command line server, configured by a TOML file |
 
@@ -51,6 +52,13 @@ run them, given a copy:
 ```shell
 deft build toml-decoder
 tools/run-toml-test.py path/to/toml-test
+```
+
+To check the server with [h2spec](https://github.com/summerwind/h2spec), a conformance test for HTTP/2,
+given that program:
+
+```shell
+tools/run-h2spec.py path/to/h2spec
 ```
 
 To build the documentation, which needs Sphinx and the `furo` theme:

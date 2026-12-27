@@ -4,3 +4,5 @@ Files: library
        huffman
        static-table
        hpack
+       frames
+       sessions

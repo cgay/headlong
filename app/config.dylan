@@ -13,6 +13,7 @@ define sealed class <config> (<object>)
   // Keyword arguments for <http-server>
   constant slot %server-options :: <sequence> = #[], init-keyword: server-options:;
   constant slot %hosts :: <sequence>, required-init-keyword: hosts:;
+  constant slot %http2? :: <boolean> = #t, init-keyword: http2?:;
 end class;
 
 // Return the address of each listener, in the form that <http-server> needs.
@@ -138,8 +139,9 @@ define function get-strings
             "an array of strings that aren't empty")
 end function;
 
-define function get-boolean (section :: <section>, key :: <string>) => (value :: <boolean>)
-  get-value(section, key, rcurry(instance?, <boolean>), "true or false")
+define function get-boolean
+    (section :: <section>, key :: <string>, #key default :: <boolean>) => (value :: <boolean>)
+  get-value(section, key, rcurry(instance?, <boolean>), "true or false", default: default)
 end function;
 
 define function get-integer
@@ -217,6 +219,7 @@ define function load-config (file :: <string>) => (config :: <config>)
        listeners: listeners,
        hosts: hosts,
        log-level: if (server) parse-log-level(server) else $info-level end,
+       http2?: ~server | get-boolean(server, "http2", default: #t),
        server-options: concatenate(if (server) parse-server(server, resolve) else #[] end,
                                    if (limits) parse-limits(limits) else #[] end))
 end function;
@@ -251,7 +254,7 @@ end function;
 
 define function parse-server
     (section :: <section>, resolve :: <function>) => (options :: <sequence>)
-  check-keys(section, #("access-log", "access-log-format", "log-level", "workers"));
+  check-keys(section, #("access-log", "access-log-format", "http2", "log-level", "workers"));
   let access-log = get-string(section, "access-log");
   let log-format = parse-choice(section, "access-log-format",
                                 #(#("combined" . #"combined"), #("common" . #"common")));
@@ -419,7 +422,7 @@ define function make-listeners (config :: <config>) => (listeners :: <sequence>)
   let host-contexts = make(<stretchy-vector>); // Pairs of a name and a context
   for (host in config.%hosts)
     if (host.%certificate)
-      let context = make-context(host.%certificate);
+      let context = make-context(host.%certificate, config.%http2?);
       for (name in host.%names)
         add!(host-contexts, pair(name, context));
       end;
@@ -427,7 +430,7 @@ define function make-listeners (config :: <config>) => (listeners :: <sequence>)
   end;
   map(method (listener :: <listener-config>)
         if (listener.%certificate)
-          let context = make-context(listener.%certificate);
+          let context = make-context(listener.%certificate, config.%http2?);
           for (item in host-contexts)
             add-server-name(context, item.head, item.tail);
           end;
@@ -440,13 +443,14 @@ define function make-listeners (config :: <config>) => (listeners :: <sequence>)
 end function;
 
 define function make-context
-    (certificate :: <certificate-config>) => (context :: <tls-server-context>)
+    (certificate :: <certificate-config>, http2? :: <boolean>)
+ => (context :: <tls-server-context>)
   call-with-report(certificate.%report,
                    method ()
                      make(<tls-server-context>,
                           certificate-file: certificate.%certificate-file,
                           key-file: certificate.%key-file,
-                          protocols: #("http/1.1"))
+                          protocols: if (http2?) #("h2", "http/1.1") else #("http/1.1") end)
                    end)
 end function;
 

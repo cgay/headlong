@@ -17,7 +17,7 @@ define constant $response-buffer-bytes :: <integer> = 16384;
 
 // A response is an output stream for its body.
 define sealed class <response> (<stream>)
-  constant slot %connection :: <connection>,
+  constant slot %connection :: <exchange>,
     required-init-keyword: connection:;
   slot %status :: <integer> = $status-ok;
   // Alternating names and values.
@@ -293,6 +293,14 @@ end method;
 // Send the contents of the body buffer, after the head if that hasn't been sent. This is only
 // for when there may be more to come.
 define function send-buffered (response :: <response>) => ()
+  if (response.http2?)
+    send-http2-part(response, #f);
+  else
+    send-http1-buffered(response);
+  end;
+end function;
+
+define function send-http1-buffered (response :: <response>) => ()
   let output = response.%output;
   output.byte-buffer-count := 0;
   if (response.%mode == #"buffered")
@@ -343,28 +351,36 @@ end function;
 
 // Send whatever hasn't been sent. Called after the handler returns.
 define function finish-response (response :: <response>) => ()
+  if (response.%mode ~== #"complete")
+    check-content-length(response);
+    if (response.http2?)
+      send-http2-part(response, #t);
+    else
+      finish-http1-response(response);
+    end;
+  end;
+end function;
+
+define function finish-http1-response (response :: <response>) => ()
   let mode = response.%mode;
   let output = response.%output;
-  if (mode ~== #"complete")
-    check-content-length(response);
-    output.byte-buffer-count := 0;
-    if (mode == #"buffered")
-      let count = response.%body-count;
-      put-head(response, mode, response.%content-length | count);
-      if (body-allowed?(response))
-        put-bytes(output, response.%body, 0, count);
-        response.%sent-count := count;
-      end;
-    else
-      put-body(response);
-      if (mode == #"chunked")
-        put-string(output, "0\r\n\r\n");
-      end;
+  output.byte-buffer-count := 0;
+  if (mode == #"buffered")
+    let count = response.%body-count;
+    put-head(response, mode, response.%content-length | count);
+    if (body-allowed?(response))
+      put-bytes(output, response.%body, 0, count);
+      response.%sent-count := count;
     end;
-    // Do this first so that nothing can be written after an error.
-    response.%mode := #"complete";
-    send-output(response);
+  else
+    put-body(response);
+    if (mode == #"chunked")
+      put-string(output, "0\r\n\r\n");
+    end;
   end;
+  // Do this first so that nothing can be written after an error.
+  response.%mode := #"complete";
+  send-output(response);
 end function;
 
 // If the wrong amount was written the client couldn't tell where the next response starts.
@@ -386,6 +402,15 @@ define function send-response
     server-error("send-response was called after writing to the response");
   end;
   check-bounds(body, bpos, epos);
+  if (response.http2?)
+    send-http2-response(response, body, bpos, epos);
+  else
+    send-http1-response(response, body, bpos, epos);
+  end;
+end function;
+
+define function send-http1-response
+    (response :: <response>, body :: <bytes>, bpos :: <integer>, epos :: <integer>) => ()
   let output = response.%output;
   let nbytes = epos - bpos;
   output.byte-buffer-count := 0;
@@ -431,7 +456,7 @@ define function put-head
     (response :: <response>, mode :: <response-mode>, content-length :: false-or(<integer>))
  => ()
   let output = response.%output;
-  let conn = response.%connection;
+  let conn :: <connection> = response.%connection;
   let request = conn.%request;
   let status = response.%status;
   // If the handler is still writing it may also still be reading, so there's no way to know yet

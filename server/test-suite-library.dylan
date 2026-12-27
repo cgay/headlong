@@ -4,6 +4,7 @@ define library http-server-test-suite
   use common-dylan;
   use http-shared;
   use http-test-certificates;
+  use http2;
   use io;
   use logging;
   use sockets;
@@ -26,6 +27,7 @@ define module http-server-test-suite
     import: { format, format-to-string };
   use http-shared;
   use http-test-certificates;
+  use http2;
   use locators,
     import: { <file-locator>, file-locator, subdirectory-locator };
   use logging,
