@@ -241,7 +241,7 @@ define function wait-for-server (server :: <http-server>) => ()
   end;
 end function;
 
-// Shut down idle connections, or all of them if `force?` is true, until there are none left or
+// Finish with idle connections, or all of them if `force?` is true, until there are none left or
 // the deadline passes. Returns true if there are none left.
 //
 // This only makes the threads that are using the connections stop waiting. They close them.
@@ -254,18 +254,22 @@ define function close-connections
       if (empty?(server.%connections))
         #t
       elseif (remaining > 0)
-        for (conn in server.%connections)
-          if (force? | conn.%phase == #"idle")
+        if (force?)
+          for (conn in server.%connections)
             block ()
-              // Shutting down only input lets a request that has just arrived be handled.
               // Use the descriptor, because with TLS the socket would say goodbye first, and that
               // could take a while.
-              shutdown(conn.%socket.socket-descriptor, if (force?) #"both" else #"input" end);
+              shutdown(conn.%socket.socket-descriptor, #"both");
             exception (<socket-error>)
               // The client has already closed it, or a worker is starting TLS. That has a timeout.
               #f
             end;
           end;
+        else
+          // Threads close these when they find that the server is stopping. Don't shut down the
+          // input to wake them, because if one is in OpenSSL that sends the client an alert, and
+          // then it can't send anything else.
+          return-idle-connections(server.%poller);
         end;
         // Look again soon, because a connection may have just become idle.
         wait-for(server.%changed, timeout: min(remaining, 100) / 1000.0d0);

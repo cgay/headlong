@@ -699,6 +699,57 @@ define test test-http2-stop-server ()
   close(active.client-socket);
 end test;
 
+// While the server is stopping, a client gets a proper goodbye after its last response, even if a
+// thread is waiting for more input just then.
+define test test-http2-stop-after-responses ()
+  let count = 12;
+  let started? = make(<vector>, size: count, fill: #f);
+  let finish? = make(<vector>, size: count, fill: #f);
+  let context = server-context(protocols: #("h2"));
+  let server = make(<http-server>,
+                    listeners: list(make(<tls-listener>,
+                                         address: "127.0.0.1:0", context: context)));
+  for (i from 0 below count)
+    add-route(server, format-to-string("/%d", i),
+              method (request, response)
+                started?[i] := #t;
+                while (~finish?[i])
+                  sleep(0.001);
+                end;
+                write(response, "done");
+              end);
+  end;
+  start-server(server);
+  let port = server.http-server-ports[0];
+  let clients = make(<vector>, size: count);
+  for (i from 0 below count)
+    clients[i] := connect-with-http2(port);
+    send-request(clients[i], "GET", format-to-string("/%d", i), #[]);
+  end;
+  while (~every?(identity, started?))
+    sleep(0.001);
+  end;
+  let stopper = make(<thread>, function: curry(stop-server, server));
+  sleep(0.15);
+  // The server looks for idle connections every 100 ms, so finish them at different times.
+  for (client in clients, i from 0)
+    send-frame(client, $ping, 0, 0, "12345678");
+    sleep(0.002);
+    finish?[i] := #t;
+    sleep(0.008);
+  end;
+  join-thread(stopper);
+  for (client in clients)
+    let types = make(<stretchy-vector>);
+    while (~member?($goaway, types))
+      add!(types, frame-type(receive-new-frame(client)));
+    end;
+    assert-true(member?($data, types));
+    assert-true(closed-by-server?(client.client-socket));
+    close(client.client-socket);
+  end;
+end test;
+
 define test test-http2-access-log ()
   let stream = make(<string-stream>, direction: #"output");
   call-with-http2
