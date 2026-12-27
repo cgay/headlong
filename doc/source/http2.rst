@@ -314,12 +314,13 @@ Streams
 
    Waits for more of the body, and allows the other side to send as much again.
 
-   :signature: read-stream *stream* #key *timeout* => *data* *bpos* *epos*
+   :signature: read-stream *stream* #key *timeout* => *data* *bpos* *epos* *last?*
    :parameter stream: An instance of :class:`<http2-stream>`.
    :parameter #key timeout: How long to wait, in seconds. The default is :drm:`#f`, which means forever.
    :value data: A ``<byte-vector>``. It is valid only until the next call for the same stream.
    :value bpos: The index of the first byte of the new part.
    :value epos: The index after the last byte. If this is the same as *bpos*, the body has ended.
+   :value last?: Whether this is known to be all of the body. If not, it may still be.
 
    Signals ``<socket-timeout-error>``, from the ``sockets`` library, if nothing arrives in time, and
    :class:`<http2-stream-error>` if the stream was reset or the connection failed.
@@ -360,11 +361,14 @@ Streams
 
 .. function:: release-stream
 
-   Must be called once for each stream, when it won't be used again. Until then it counts toward a limit,
-   even if the other side reset it, so that a client can't make unlimited work by resetting streams.
+   Must be called once for each stream, when it won't be used again. It ends the stream in the same way as
+   :func:`reset-stream`, so call :func:`flush-session` afterward. Until it is called, the stream
+   counts toward a limit, even if the other side reset it, so that a client can't make unlimited work by resetting streams.
 
-   :signature: release-stream *stream* => *count*
+   :signature: release-stream *stream* *code* => *count*
    :parameter stream: An instance of :class:`<http2-stream>`.
+   :parameter code: The reason, if the stream hasn't ended, which is one of the
+     :ref:`error codes <http2-error-codes>`.
    :value count: The number of streams in the session that still haven't been released.
 
 Header fields

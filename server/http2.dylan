@@ -248,8 +248,7 @@ define function receive-http2-request
     end;
   else
     // This is how to respond to a request that isn't valid HTTP/2 (section 8.1.1).
-    reset-stream(stream, $http2-protocol-error);
-    release-exchange(exchange, #f);
+    release-exchange(exchange, $http2-protocol-error, #f);
   end;
 end function;
 
@@ -258,19 +257,21 @@ define function start-http2-exchange (exchange :: <http2-exchange>) => ()
     add-work(exchange.%server.%workers, exchange);
   exception (err :: <error>)
     report-error(exchange.%server, "error starting a thread: %s", error-message(err));
-    reset-stream(exchange.%stream, $http2-refused-stream);
-    release-exchange(exchange, #t);
+    release-exchange(exchange, $http2-refused-stream, #t);
   end;
 end function;
 
-// Finish with an exchange. `running?` is whether it was counted as running. If so, start the next.
-define function release-exchange (exchange :: <http2-exchange>, running? :: <boolean>) => ()
+// Finish with an exchange. If it isn't complete, `code` is why. `running?` is whether it was
+// counted as running. If so, start the next. This doesn't send anything, because the reader calls
+// it too.
+define function release-exchange
+    (exchange :: <http2-exchange>, code :: <integer>, running? :: <boolean>) => ()
   let conn = exchange.%connection;
   let http2 :: <http2-connection> = conn.%http2;
   let next = #f;
   let close? = #f;
   with-lock (http2.%lock)
-    if (release-stream(exchange.%stream) == 0)
+    if (release-stream(exchange.%stream, code) == 0)
       conn.%phase := #"idle";
       http2.%last-activity := monotonic-milliseconds();
       close? := close-now?(http2);
@@ -296,6 +297,7 @@ end function;
 
 // The function that workers call.
 define function run-http2-exchange (exchange :: <http2-exchange>) => ()
+  let session = exchange.%connection.%http2.%session;
   block ()
     let request = exchange.%request;
     let response = exchange.%response;
@@ -314,15 +316,15 @@ define function run-http2-exchange (exchange :: <http2-exchange>) => ()
       recover-from-http2-error(exchange, err);
     end;
     log-request(exchange);
-    // If the handler didn't read all of the body, the client needn't send the rest (section 8.1).
-    reset-stream(exchange.%stream, $http2-no-error);
-    flush-session(exchange.%connection.%http2.%session);
   exception (<socket-error>)
     #f                          // The client has gone away.
   exception (err :: <error>)
     report-error(exchange.%server, "error serving a request: %s", error-message(err));
   end;
-  release-exchange(exchange, #t);
+  // If the handler didn't read all of the body, the client needn't send the rest (section 8.1).
+  release-exchange(exchange, $http2-no-error, #t);
+  // Another thread may be using the exchange now.
+  flush-quietly(session);
 end function;
 
 define function recover-from-http2-error

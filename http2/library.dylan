@@ -106,5 +106,7 @@ define module http2-internals
     put-frame-header,
     put-hpack-integer,
     put-huffman,
-    put-uint;
+    put-uint,
+    wake-stream,
+    wake-streams;
 end module;

@@ -194,21 +194,27 @@ define function read-http2 (conn :: <http2-client-connection>) => ()
                          end;
                          ~ready?
                        end;
+    // Do this before using OpenSSL, because the connection may just have been retired.
     let (continue?, remaining)
-      = with-lock (client.%lock)
-          let idle? = session.http2-session-active-count == 0;
-          let now = monotonic-milliseconds();
-          if (idle? & (~conn.%available? | session.http2-session-closing? | expired?(conn, now)))
-            // Nothing can start a request after this.
-            retire-connection(conn);
-            values(#f, 0)
-          else
-            values(#t,
-                   if (idle?)
-                     conn.%last-activity + idle-milliseconds - now
-                   else
-                     idle-milliseconds
-                   end)
+      = if (session.http2-session-active-count > 0)
+          // It can't be retired yet. This is the usual case, so avoid the lock.
+          values(#t, idle-milliseconds)
+        else
+          with-lock (client.%lock)
+            let idle? = session.http2-session-active-count == 0;
+            let now = monotonic-milliseconds();
+            if (idle? & (~conn.%available? | session.http2-session-closing? | expired?(conn, now)))
+              // Nothing can start a request after this.
+              retire-connection(conn);
+              values(#f, 0)
+            else
+              values(#t,
+                     if (idle?)
+                       conn.%last-activity + idle-milliseconds - now
+                     else
+                       idle-milliseconds
+                     end)
+            end
           end
         end;
     if (continue?)
@@ -258,16 +264,15 @@ define function finish-exchange (exchange :: <http2-exchange>) => ()
   let conn = exchange.%connection;
   let client = conn.%client;
   let session = conn.%session;
-  reset-stream(exchange.%stream, $http2-cancel);
-  flush-quietly(conn);
   let close? = with-lock (client.%lock)
-                 let idle? = release-stream(exchange.%stream) == 0;
+                 let idle? = release-stream(exchange.%stream, $http2-cancel) == 0;
                  conn.%last-activity := monotonic-milliseconds();
                  if (idle? & (~conn.%available? | session.http2-session-closing?))
                    retire-connection(conn);
                  end;
                  idle? & conn.%input-ended?
                end;
+  flush-quietly(conn);
   if (close?)
     close-http2-connection(conn);
   else
@@ -462,7 +467,13 @@ end function;
 define function parse-http2-fields
     (client :: <http-client>, status :: <byte-string>, fields :: <sequence>, start :: <integer>)
  => (head :: <response-head>)
-  let text = make(<byte-buffer>);
+  // Each field needs four more bytes, and the rest is for the first line and the last.
+  let nbytes :: <integer> = 24;
+  for (i :: <integer> from start below fields.size)
+    let string :: <byte-string> = fields[i];
+    nbytes := nbytes + string.size + 2;
+  end;
+  let text = make(<byte-buffer>, size: nbytes);
   put-string(text, "HTTP/1.1 ");
   put-string(text, status);
   put-string(text, " \r\n");
@@ -503,7 +514,7 @@ define function make-http2-response
                       url: request.%url,
                       status: head.response-head-status,
                       reason: "",
-                      fields: copy-header-fields(head.message-head-fields),
+                      fields: head.message-head-fields, // Nothing else uses this head.
                       connection: exchange,
                       reusable?: #t,
                       framing: if (none?) #"none" else #"http2" end);
@@ -520,21 +531,20 @@ define function find-http2-piece
   let stream = exchange.%stream;
   let data = with-http2-errors (exchange)
                let timeouts = response.%timeouts;
-               let (data, bpos, epos)
+               let (data, bpos, epos, last?)
                  = read-stream(stream, timeout: limit-timeout(timeouts, timeouts.%read));
                response.%bpos := bpos;
                response.%epos := epos;
+               response.%body-finished? := last?;
                data
              end;
   response.%data := data;
-  if (response.%bpos == response.%epos)
-    response.%body-finished? := #t;
+  count-body-bytes(response, response.%epos - response.%bpos);
+  if (response.%body-finished?)
     let trailers = stream.http2-stream-trailers;
     if (~empty?(trailers))
       let head = parse-http2-fields(response.%client, "200", trailers, 0);
-      response.%trailers := copy-header-fields(head.message-head-fields);
+      response.%trailers := head.message-head-fields;
     end;
-  else
-    count-body-bytes(response, response.%epos - response.%bpos);
   end;
 end function;

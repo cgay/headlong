@@ -346,7 +346,7 @@ define test test-maximum-streams ()
   assert-true(input-request(test, 9));
   input-frame(test, 3, 0, 9, bytes(4));
   assert-false(input-request(test, 11));
-  assert-equal(3, release-stream(stream3));
+  assert-equal(3, release-stream(stream3, $http2-cancel));
   assert-true(input-request(test, 13));
 end test;
 
@@ -368,6 +368,10 @@ define test test-read-stream ()
           as(<string>, map-as(<vector>, curry(as, <character>),
                               copy-sequence(data, start: bpos, end: epos)))
         end;
+  input-frame(test, 0, 0, 1, "abc");
+  let (_, bpos, epos, last?) = read-stream(stream);
+  assert-equal(3, epos - bpos);
+  assert-false(last?, "a body that hasn't ended may have more");
   input-frame(test, 0, 0, 1, "abc");
   input-frame(test, 0, 8, 1, concatenate(#[2], "def", #[0, 0]));
   assert-equal("abcdef", next());
@@ -479,8 +483,7 @@ define test test-unread-bodies ()
       input-frame(test, 0, if (i == 3) $end-stream else 0 end, id, bytes(16384));
     end;
     write-stream(stream, method (put) put(":status", "200") end, "", 0, 0, #t);
-    reset-stream(stream, $http2-no-error);
-    release-stream(stream);
+    release-stream(stream, $http2-no-error);
   end;
   flush-session(test.the-session);
   assert-equal(#("WINDOW_UPDATE 0/0 262144", "WINDOW_UPDATE 0/0 262144"),
@@ -679,15 +682,17 @@ define test test-client-response ()
   input-frame(test, 0, 0, 1, "abc");
   assert-true(stream-bytes-available?(stream1));
   input-response(test, 1, 5, "e", "f");
-  let (_, bpos, epos) = read-stream(stream1);
+  let (_, bpos, epos, last?) = read-stream(stream1);
   assert-equal(3, epos - bpos);
-  let (_, bpos, epos) = read-stream(stream1);
+  assert-true(last?);
+  let (_, bpos, epos, last?) = read-stream(stream1);
   assert-equal(bpos, epos);
+  assert-true(last?);
   assert-equal(#["e", "f"], as(<vector>, http2-stream-trailers(stream1)));
   input-response(test, 3, 5, ":status", "204");
   assert-true(stream3.http2-stream-ended?);
-  assert-equal(1, release-stream(stream1));
-  assert-equal(0, release-stream(stream3));
+  assert-equal(1, release-stream(stream1, $http2-cancel));
+  assert-equal(0, release-stream(stream3, $http2-cancel));
   assert-equal(#(), sent(test));
 end test;
 
@@ -766,8 +771,40 @@ define test test-client-maximum-streams ()
   assert-true(open-stream(test.the-session));
   assert-false(open-stream(test.the-session));
   assert-false(test.the-session.http2-session-closing?);
-  release-stream(stream);
+  release-stream(stream, $http2-cancel);
   assert-true(open-stream(test.the-session));
+end test;
+
+// The reader may wake a stream while another thread releases it.
+define test test-release-while-waking ()
+  let test = make-client-session();
+  let session = test.the-session;
+  let done? = #f;
+  let problem = #f;
+  let waker = make(<thread>,
+                   function: method ()
+                               block ()
+                                 while (~done?)
+                                   wake-streams(session);
+                                   wake-stream(session, 0);
+                                 end;
+                               exception (err :: <error>)
+                                 problem := err;
+                               end;
+                             end);
+  for (i from 1 to 300)
+    // This isn't sent, so there's no limit on how many there are.
+    let stream = open-stream(session);
+    block ()
+      read-stream-fields(stream, timeout: 0.0001);
+    exception (<socket-timeout-error>)
+      #f
+    end;
+    release-stream(stream, $http2-cancel);
+  end;
+  done? := #t;
+  join-thread(waker);
+  assert-false(problem, "waking a stream that is being released isn't an error");
 end test;
 
 // The server can respond without reading the whole request.
