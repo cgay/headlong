@@ -144,6 +144,44 @@ define function error-code (fn :: <function>) => (code :: false-or(<integer>))
   end
 end function;
 
+// The body of an exception clause can use the session, whatever signalled the error.
+define test test-use-session-after-error ()
+  let test = make-test-session();
+  let session = test.the-session;
+  let stream = input-request(test, 1, end?: #f);
+  sent-frames(test);
+  local method check-use (fn :: <function>, expected :: <sequence>)
+          let result = block ()
+                         fn();
+                         #"no error"
+                       exception (err :: <error>)
+                         write-stream(stream, method (put) put(":status", "200") end,
+                                      "", 0, 0, #f);
+                         sent(test)
+                       end;
+          assert-equal(expected, result);
+        end;
+  check-use(curry(read-stream, stream, timeout: 0.01), #("HEADERS 1/4 1"));
+  input-frame(test, 4, 0, 0, #[0, 4, 0, 0, 0, 2]);
+  sent-frames(test);
+  check-use(method () write-stream(stream, #f, "abcd", 0, 4, #f, timeout: 0.01) end,
+            #("DATA 1/0 2", "HEADERS 1/4 1"));
+end test;
+
+// The same for errors that close the connection, while the lock was held.
+define test test-close-session-after-error ()
+  for (item in list(list(8, 0, #[#x7f, #xff, #xff, #xff]), list(4, 0, #[0, 2, 0, 0, 0, 2])))
+    let test = make-test-session();
+    block ()
+      input-frame(test, item[0], 0, item[1], item[2]);
+    exception (err :: <http2-error>)
+      close-session(test.the-session, err.http2-error-code);
+      flush-session(test.the-session);
+    end;
+    assert-equal("GOAWAY", copy-sequence(sent(test).last, end: 6));
+  end;
+end test;
+
 define function bytes (n :: <integer>, #key fill = 0) => (bytes :: <byte-vector>)
   make(<byte-vector>, size: n, fill: fill)
 end function;

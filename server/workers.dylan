@@ -39,20 +39,30 @@ define function add-work (pool :: <worker-pool>, work :: <object>) => ()
     end;
   end;
   if (new-worker?)
-    block ()
-      make(<thread>, name: "HTTP worker", function: curry(run-worker, pool, work));
-    exception (err :: <error>)
-      // The system may have a lower limit on threads.
-      with-lock (pool.%lock)
-        pool.%worker-count := pool.%worker-count - 1;
-        if (pool.%worker-count > 0)
-          enqueue(pool, work);
-        else
-          error(err);
-        end;
-      end;
+    let err = block ()
+                make(<thread>, name: "HTTP worker", function: curry(run-worker, pool, work));
+                #f
+              exception (err :: <error>)
+                err
+              end;
+    // The system may have a lower limit on threads. Don't signal the error with the lock held,
+    // because the body of an exception clause runs before the lock is released.
+    if (err & ~enqueue-if-workers(pool, work))
+      error(err);
     end;
   end;
+end function;
+
+// A worker couldn't be started. Leave the work for the others, unless there are none.
+define function enqueue-if-workers
+    (pool :: <worker-pool>, work :: <object>) => (enqueued? :: <boolean>)
+  with-lock (pool.%lock)
+    pool.%worker-count := pool.%worker-count - 1;
+    if (pool.%worker-count > 0)
+      enqueue(pool, work);
+      #t
+    end
+  end
 end function;
 
 // The lock must be held.

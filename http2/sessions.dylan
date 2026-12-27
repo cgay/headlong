@@ -12,6 +12,9 @@ Synopsis: The state of a connection and its streams (RFC 9113, sections 5 and 6)
 //
 // There are two locks. Whoever has %output-lock may send, which can take a long time. %lock is
 // held only briefly, and is the only one of the two that may be taken while holding the other.
+//
+// The body of an exception clause runs before the locks are released, and may use the session. So
+// exported functions that can signal errors use call-without-locks.
 
 
 // How much may be received before the application reads it, for a connection and for each stream.
@@ -177,6 +180,23 @@ define function fail-session (session :: <http2-session>) => ()
   release-all(session.%changed);
 end function;
 
+// Call `fn` and return up to three values. If there is an error, signal it only after `fn` has
+// been left, and has released its locks.
+define function call-without-locks (fn :: <function>) => (value1, value2, value3)
+  let problem = #f;
+  let (value1, value2, value3)
+    = block ()
+        fn()
+      exception (err :: <error>)
+        problem := err;
+        values(#f, #f, #f)
+      end;
+  if (problem)
+    error(problem);
+  end;
+  values(value1, value2, value3)
+end function;
+
 define function wake-streams (session :: <http2-session>) => ()
   if (session.%waiting-count > 0)
     release-all(session.%changed);
@@ -198,19 +218,19 @@ end function;
 // Send what has been added by the reader and by threads that read bodies, unless another thread is
 // sending. In that case the other thread calls this afterward, so nothing is left behind.
 define function flush-session (session :: <http2-session>) => ()
-  iterate loop ()
-    if (session-output-waiting?(session) & wait-for(session.%output-lock, timeout: 0))
-      block ()
-        session.%output.byte-buffer-count := 0;
-        with-lock (session.%lock)
-          take-control(session);
+  local method flush ()
+          block ()
+            session.%output.byte-buffer-count := 0;
+            with-lock (session.%lock)
+              take-control(session);
+            end;
+            send-output(session);
+          cleanup
+            release(session.%output-lock);
+          end;
         end;
-        send-output(session);
-      cleanup
-        release(session.%output-lock);
-      end;
-      loop();
-    end;
+  while (session-output-waiting?(session) & wait-for(session.%output-lock, timeout: 0))
+    call-without-locks(flush);
   end;
 end function;
 
@@ -258,11 +278,17 @@ define function write-stream
  => ()
   iterate loop (bpos :: <integer> = bpos, put-fields :: false-or(<function>) = put-fields)
     // Don't make the fields wait.
-    let count = reserve-window(stream, epos - bpos, ~put-fields, timeout);
+    let count :: <integer>
+      = call-without-locks(method ()
+                             reserve-window(stream, epos - bpos, ~put-fields, timeout)
+                           end);
     let next = bpos + count;
     let last? = end? & next == epos;
     if (put-fields | count > 0 | last?)
-      write-frames(stream, put-fields, data, bpos, next, last?);
+      call-without-locks(method ()
+                           write-frames(stream, put-fields, data, bpos, next, last?);
+                         end);
+      flush-session(stream.%session);
     end;
     if (next < epos)
       loop(next, #f);
@@ -370,7 +396,6 @@ define function write-frames
     end;
     send-output(session);
   end;
-  flush-session(session);
 end function;
 
 // Both locks must be held. A larger table than the default isn't worth the memory.
@@ -486,36 +511,42 @@ end function;
 define function read-stream
     (stream :: <http2-stream>, #key timeout :: false-or(<real>))
  => (data :: <byte-vector>, bpos :: <integer>, epos :: <integer>)
-  let session = stream.%session;
-  let deadline = timeout-deadline(timeout);
-  let buffer = with-lock (session.%lock)
-                 iterate loop ()
-                   let incoming = stream.%incoming;
-                   if (stream.%reset? | session.%failed?)
-                     stream-error(stream);
-                   elseif (incoming & incoming.byte-buffer-count > 0)
-                     let next = stream.%current;
-                     if (next)
-                       next.byte-buffer-count := 0;
-                     end;
-                     stream.%incoming := next;
-                     stream.%current := incoming;
-                     add-credit(session, incoming.byte-buffer-count);
-                     add-stream-credit(stream, incoming.byte-buffer-count);
-                     incoming
-                   elseif (stream.%remote-ended?)
-                     #f
-                   else
-                     wait-for-change(stream, deadline, "the body didn't arrive in time");
-                     loop()
-                   end
-                 end
-               end;
-  flush-session(session);
+  let buffer = call-without-locks(curry(next-buffer, stream, timeout-deadline(timeout)));
+  flush-session(stream.%session);
   if (buffer)
     values(buffer.byte-buffer-bytes, 0, buffer.byte-buffer-count)
   else
     values($no-bytes, 0, 0)
+  end
+end function;
+
+// Return the next part of the body, or #f if it has ended.
+define function next-buffer
+    (stream :: <http2-stream>, deadline :: false-or(<integer>))
+ => (buffer :: false-or(<byte-buffer>))
+  let session = stream.%session;
+  with-lock (session.%lock)
+    iterate loop ()
+      let incoming = stream.%incoming;
+      if (stream.%reset? | session.%failed?)
+        stream-error(stream);
+      elseif (incoming & incoming.byte-buffer-count > 0)
+        let next = stream.%current;
+        if (next)
+          next.byte-buffer-count := 0;
+        end;
+        stream.%incoming := next;
+        stream.%current := incoming;
+        add-credit(session, incoming.byte-buffer-count);
+        add-stream-credit(stream, incoming.byte-buffer-count);
+        incoming
+      elseif (stream.%remote-ended?)
+        #f
+      else
+        wait-for-change(stream, deadline, "the body didn't arrive in time");
+        loop()
+      end
+    end
   end
 end function;
 
@@ -529,6 +560,12 @@ define constant $no-bytes :: <byte-vector> = make(<byte-vector>, size: 0);
 // wasn't used. That, and what follows it, must be passed again with more. Signals <http2-error>
 // if the connection must be closed.
 define function process-session-input
+    (session :: <http2-session>, data :: <byte-vector>, bpos :: <integer>, epos :: <integer>)
+ => (next :: <integer>)
+  call-without-locks(curry(process-frames, session, data, bpos, epos))
+end function;
+
+define function process-frames
     (session :: <http2-session>, data :: <byte-vector>, bpos :: <integer>, epos :: <integer>)
  => (next :: <integer>)
   iterate loop (pos :: <integer> = bpos)

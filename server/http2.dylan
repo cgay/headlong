@@ -86,27 +86,33 @@ end function;
 define function run-http2-reader (conn :: <connection>) => ()
   let http2 = conn.%http2;
   let session = http2.%session;
-  block ()
-    let next = read-http2(conn, http2);
-    if (next == #"close" | ~add-to-poller(conn.%server.%poller, conn))
-      close-session(session, $http2-no-error);
-      end-http2-input(conn);
-    end;
-  exception (<socket-error>)
-    // The client has gone away.
-    fail-session(session);
-    end-http2-input(conn);
-  exception (err :: <error>)
-    let code = if (instance?(err, <http2-error>))
-                 report-problem(conn.%server, $debug-level, "HTTP/2 error from %s: %s",
-                                conn.%client-address, error-message(err));
-                 err.http2-error-code
-               else
-                 report-error(conn.%server, "error serving a connection: %s", error-message(err));
-                 $http2-internal-error
-               end;
-    close-session(session, code);
-    conn.%linger? := #t;
+  // Handle errors only after leaving the block, because locks may be held until then.
+  let (next, err) = block ()
+                      values(read-http2(conn, http2), #f)
+                    exception (err :: <error>)
+                      values(#"close", err)
+                    end;
+  select (err by instance?)
+    singleton(#f) =>
+      if (next == #"wait" & add-to-poller(conn.%server.%poller, conn))
+        // Another thread may already be using it.
+        next := #f;
+      else
+        close-session(session, $http2-no-error);
+      end;
+    <socket-error> =>
+      fail-session(session);    // The client has gone away.
+    <http2-error> =>
+      report-problem(conn.%server, $debug-level, "HTTP/2 error from %s: %s",
+                     conn.%client-address, error-message(err));
+      close-session(session, err.http2-error-code);
+      conn.%linger? := #t;
+    otherwise =>
+      report-error(conn.%server, "error serving a connection: %s", error-message(err));
+      close-session(session, $http2-internal-error);
+      conn.%linger? := #t;
+  end select;
+  if (next)
     end-http2-input(conn);
   end;
 end function;

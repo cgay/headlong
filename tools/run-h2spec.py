@@ -76,7 +76,8 @@ def run_h2spec(h2spec, directory):
             server.kill()
             timer.cancel()
         log.seek(0)
-        errors = [line for line in log if line.startswith("E ")]
+        # Lines that don't start with a level are from a crash.
+        errors = [line for line in log if not re.match("[TDIW] ", line)]
     output = result.stdout
     if errors:
         output += "\nheadlong logged errors:\n" + "".join(errors)

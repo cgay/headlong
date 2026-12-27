@@ -149,8 +149,12 @@ define function receive-http2-reply
       let nbytes = frame.frame-payload.size;
       if (nbytes > 0)
         add!(parts, frame.frame-payload);
-        send-frame(client, $window-update, 0, 0, integer-bytes(nbytes, 4));
-        send-frame(client, $window-update, 0, id, integer-bytes(nbytes, 4));
+        block ()
+          send-frame(client, $window-update, 0, 0, integer-bytes(nbytes, 4));
+          send-frame(client, $window-update, 0, id, integer-bytes(nbytes, 4));
+        exception (<socket-error>)
+          #f                    // The server may have closed the connection after the response.
+        end;
       end;
       loop(logand(frame.frame-flags, $end-stream) ~== 0);
     end;
@@ -463,15 +467,25 @@ define test test-http2-invalid-requests ()
 end test;
 
 define test test-http2-connection-error ()
-  call-with-http2
+  let frames = list(list($ping, 0, "short", $http2-frame-size-error),
+                    list($window-update, 0, "\<7f>\<ff>\<ff>\<ff>", $http2-flow-control-error),
+                    list($settings, 0, "\<00>\<02>\<00>\<00>\<00>\<02>",
+                         $http2-protocol-error),
+                    list($data, 9, "a", $http2-protocol-error));
+  call-with-http2-port
     (add-hello,
-     method (client)
-       http2-reply-to(client, "/hello");
-       send-frame(client, $ping, 0, 0, "short");
-       let frame = receive-frame-of-type(client, $goaway);
-       assert-equal(concatenate(integer-bytes(1, 4), integer-bytes($http2-frame-size-error, 4)),
-                    frame.frame-payload);
-       assert-true(closed-by-server?(client.client-socket));
+     method (port)
+       for (item in frames)
+         let (type, id, payload, code) = apply(values, item);
+         let client = connect-with-http2(port);
+         http2-reply-to(client, "/hello");
+         send-frame(client, type, 0, id, payload);
+         let frame = receive-frame-of-type(client, $goaway);
+         assert-equal(concatenate(integer-bytes(1, 4), integer-bytes(code, 4)),
+                      frame.frame-payload);
+         assert-true(closed-by-server?(client.client-socket));
+         close(client.client-socket);
+       end;
      end);
 end test;
 
