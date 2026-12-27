@@ -48,8 +48,14 @@ end class;
 define sealed class <connection-pool> (<object>)
   // The most recently used are at the front, and are used again first.
   constant slot %idle :: <deque> = make(<deque>);
+  // Connections that use HTTP/2, except those that can't be used for more requests.
+  slot %shared :: <list> = #();
   // Includes those that are in use, or being opened.
   slot %count :: <integer> = 0;
+  slot %opening-count :: <integer> = 0;
+  // Whether the server chose HTTP/2 last time. Then it's worth waiting for a connection that is
+  // being opened, rather than opening another one.
+  slot %http2? :: <boolean> = #f;
 end class;
 
 define sealed class <client-connection> (<object>)
@@ -91,6 +97,7 @@ define method close (client :: <http-client>, #key) => ()
         add!(idle, pop(pool.%idle));
         pool.%count := pool.%count - 1;
       end;
+      do(retire-connection, pool.%shared);
     end;
   end;
   release-all(client.%changed);
@@ -99,8 +106,9 @@ end method;
 
 define constant $default-client :: <http-client> = make(<http-client>);
 
-// The only protocol that can be used inside TLS so far.
+// The protocols that can be used inside TLS.
 define constant $http-1-1 :: <byte-string> = "http/1.1";
+define constant $h2 :: <byte-string> = "h2";
 
 // Shared by all clients that don't have their own. Making one takes a while, because it loads the
 // certificates of all the authorities that the system trusts.
@@ -112,7 +120,7 @@ define function tls-context (client :: <http-client>) => (context :: <tls-client
     | with-lock ($default-tls-context-lock)
         *default-tls-context*
           | (*default-tls-context*
-               := make(<tls-client-context>, protocols: vector($http-1-1)))
+               := make(<tls-client-context>, protocols: vector($h2, $http-1-1)))
       end
 end function;
 
@@ -122,11 +130,18 @@ define function client-connection-counts
  => (open-count :: <integer>, idle-count :: <integer>)
   with-lock (client.%lock)
     let pool = element(client.%pools, origin, default: #f);
-    if (pool) values(pool.%count, pool.%idle.size) else values(0, 0) end
+    if (pool)
+      let idle = choose(method (conn) conn.%session.http2-session-active-count == 0 end,
+                        pool.%shared);
+      values(pool.%count, pool.%idle.size + idle.size)
+    else
+      values(0, 0)
+    end
   end
 end function;
 
-define function close-socket (conn :: <client-connection>) => ()
+define function close-socket
+    (conn :: type-union(<client-connection>, <http2-client-connection>)) => ()
   block ()
     close(conn.%socket);
   exception (<socket-error>)
@@ -138,15 +153,17 @@ end function;
 // --------------------------------------------------------------------------------
 // Getting and returning connections
 
-// Return a connection on which to send a request. If `new?` is true it's one that hasn't been used
-// before.
+// Return a connection on which to send a request, or an exchange if it uses HTTP/2. If `new?` is
+// true it's a connection that hasn't been used before, or uses HTTP/2.
 define function get-connection
     (client :: <http-client>, url :: <url>, timeouts :: <timeouts>, new? :: <boolean>)
- => (conn :: <client-connection>)
+ => (conn :: type-union(<client-connection>, <http2-exchange>))
   iterate loop ()
     let (pool, idle) = reserve-connection(client, url.url-origin, timeouts, new?);
     if (~idle)
       open-connection(client, pool, url, timeouts)
+    elseif (instance?(idle, <http2-exchange>))
+      idle
     elseif (~new? & usable?(idle))
       idle.%reused? := #t;
       idle.%response-started? := #f;
@@ -159,11 +176,13 @@ define function get-connection
 end function;
 
 // Either remove an idle connection from the pool or, if there isn't one, reserve a place in it for
-// a new connection. If there are already too many, wait for one of them.
+// a new connection. If there are already too many, wait for one of them. A connection that uses
+// HTTP/2 can be shared, so for that return an exchange.
 define function reserve-connection
     (client :: <http-client>, origin :: <byte-string>, timeouts :: <timeouts>,
      new? :: <boolean>)
- => (pool :: <connection-pool>, idle :: false-or(<client-connection>))
+ => (pool :: <connection-pool>,
+     idle :: type-union(singleton(#f), <client-connection>, <http2-exchange>))
   let timeout = limit-timeout(timeouts, timeouts.%connect);
   let deadline = timeout & monotonic-milliseconds() + ceiling(timeout * 1000);
   with-lock (client.%lock)
@@ -175,10 +194,14 @@ define function reserve-connection
       let pool = element(client.%pools, origin, default: #f)
                    | (client.%pools[origin] := make(<connection-pool>));
       let full? = pool.%count >= client.%maximum-connections;
-      if (~empty?(pool.%idle) & (full? | ~new?))
+      let exchange = share-connection(client, pool);
+      if (exchange)
+        values(pool, exchange)
+      elseif (~empty?(pool.%idle) & (full? | ~new?))
         values(pool, pop(pool.%idle))
-      elseif (~full?)
+      elseif (~full? & ~(pool.%http2? & pool.%opening-count > 0))
         pool.%count := pool.%count + 1;
+        pool.%opening-count := pool.%opening-count + 1;
         values(pool, #f)
       else
         let remaining = deadline & deadline - monotonic-milliseconds();
@@ -203,8 +226,9 @@ define constant $input-buffer-bytes :: <integer> = 32768;
 
 define function open-connection
     (client :: <http-client>, pool :: <connection-pool>, url :: <url>, timeouts :: <timeouts>)
- => (conn :: <client-connection>)
+ => (conn :: type-union(<client-connection>, <http2-exchange>))
   let conn = #f;
+  let http2? = #f;
   block ()
     let https? = url.%scheme = "https";
     let context = https? & tls-context(client);
@@ -222,27 +246,37 @@ define function open-connection
     if (https?)
       let remaining = deadline & max(0, deadline - monotonic-milliseconds()) / 1000.0d0;
       sock := start-tls(sock, context, host-name: url.%host, timeout: remaining);
-      check-protocol(sock);
+      http2? := uses-http2?(sock);
     end;
-    conn := make(<client-connection>,
-                 socket: sock,
-                 pool: pool,
-                 head: make(<response-head>, limits: client.%limits))
+    conn := if (http2?)
+              start-http2(client, pool, sock)
+            else
+              make(<client-connection>,
+                   socket: sock,
+                   pool: pool,
+                   head: make(<response-head>, limits: client.%limits))
+            end
   cleanup
-    if (~conn)
+    with-lock (client.%lock)
+      pool.%opening-count := pool.%opening-count - 1;
+      pool.%http2? := http2?;
+    end;
+    if (conn)
+      release-all(client.%changed); // Others may have been waiting to share it.
+    else
       forget-connection(client, pool);
     end;
   end
 end function;
 
 // A context from the application might offer other protocols.
-define function check-protocol (sock :: <tls-socket>) => ()
+define function uses-http2? (sock :: <tls-socket>) => (http2? :: <boolean>)
   let protocol = sock.tls-protocol;
-  if (protocol & protocol ~= $http-1-1)
+  if (protocol & protocol ~= $http-1-1 & protocol ~= $h2)
     close(sock, abort?: #t);
-    client-error("the server chose to use the protocol %=, but only %= is supported",
-                 protocol, $http-1-1);
+    client-error("the server chose to use the protocol %=, which isn't supported", protocol);
   end;
+  protocol = $h2
 end function;
 
 // Whether an idle connection hasn't expired, and the server hasn't closed it. If it has sent

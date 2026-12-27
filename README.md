@@ -1,15 +1,15 @@
 # headlong
 
 An HTTP client and server for [Dylan](https://opendylan.org). The client and server
-libraries support HTTP/1.1, with and without TLS. The server also supports HTTP/2, but the client
-doesn't yet. See [complete-plan.md](complete-plan.md).
+libraries support HTTP/1.1, with and without TLS, and HTTP/2, with TLS only. See
+[complete-plan.md](complete-plan.md).
 
 | Directory | Library       | Purpose                                        |
 |-----------|---------------|------------------------------------------------|
 | `shared`  | `http-shared` | Code shared by the client and server           |
 | `server`  | `http-server` | Server library                                 |
 | `client`  | `http-client` | Client library                                 |
-| `http2`   | `http2`       | The parts of HTTP/2 that the client will share with the server |
+| `http2`   | `http2`       | The parts of HTTP/2 that the client and server share |
 | `toml`    | `toml`        | TOML parser (will be moved to its own library) |
 | `app`     | `headlong`    | Command line server, configured by a TOML file |
 

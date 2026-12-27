@@ -6,7 +6,8 @@ HTTP/2 library
 
 The ``http2`` library has the parts of HTTP/2 that don't depend on whether it's used by a client or a
 server: header compression (HPACK, :rfc:`7541`), and the frames and streams of a connection
-(:rfc:`9113`). The :doc:`http-server` uses it. The client doesn't support HTTP/2 yet.
+(:rfc:`9113`). The :doc:`http-server` and :doc:`http-client` use it. Applications don't usually need
+it.
 
 Header compression
 ------------------
@@ -129,7 +130,9 @@ data and gives it to :func:`process-session-input`, and the session calls a func
 never has to wait for the network, but other threads may, in :func:`read-stream` and
 :func:`write-stream`. Those can be used by any number of threads at once, one for each stream.
 
-So far a session can only be the server's side of a connection.
+A session is the server's side of a connection if it has a function to receive requests, and otherwise
+the client's. A client calls :func:`open-stream` and :func:`write-stream` to send a request, and then
+:func:`read-stream-fields` and :func:`read-stream` to receive the response.
 
 .. class:: <http2-session>
    :sealed:
@@ -139,13 +142,14 @@ So far a session can only be the server's side of a connection.
    :keyword required send: A :drm:`<function>` that sends bytes. Its arguments are a ``<byte-vector>``
      and the indexes of the first byte and after the last. It is called by one thread at a time, and
      may signal an error, after which nothing more is sent.
-   :keyword required receive-request: A :drm:`<function>` that the reader calls with each new
+   :keyword receive-request: For a server, a :drm:`<function>` that the reader calls with each new
      :class:`<http2-stream>`, and a :drm:`<sequence>` of alternating names and values, or :drm:`#f` if
      the header fields were too large. The fields aren't checked. It must not wait for anything that
-     needs the reader.
-   :keyword maximum-streams: How many streams may be open at once. More are refused. The default is 100.
-   :keyword maximum-head-bytes: The largest size of the header fields of a request, both before and after
-     decompression. The default is 65536.
+     needs the reader. The default is :drm:`#f`, for a client.
+   :keyword maximum-streams: How many streams a client may have open at once. More are refused. The
+     default is 100. This is only for a server.
+   :keyword maximum-head-bytes: The largest size of the header fields that the other side may send for one
+     stream, both before and after decompression. The default is 65536.
 
 .. function:: start-session
 
@@ -232,13 +236,26 @@ Streams
 .. class:: <http2-stream>
    :sealed:
 
-   One request and its response. Sessions make these.
+   One request and its response. In a server the session makes these, and in a client
+   :func:`open-stream` does.
 
    :superclasses: :drm:`<object>`
 
+.. function:: open-stream
+
+   Makes a stream for a new request from a client.
+
+   :signature: open-stream *session* => *stream*
+   :parameter session: An instance of :class:`<http2-session>`.
+   :value stream: An instance of :class:`<http2-stream>`, or :drm:`#f` if the server doesn't allow any more
+     streams now. If :func:`http2-session-closing?` is true, it never will.
+
+   The other side doesn't know about the stream until :func:`write-stream` sends the header fields.
+
 .. function:: http2-stream-id
 
-   Returns the number that identifies a stream in its session.
+   Returns the number that identifies a stream in its session. In a client it's 0 until the header fields
+   have been sent.
 
    :signature: http2-stream-id *stream* => *id*
    :parameter stream: An instance of :class:`<http2-stream>`.
@@ -251,6 +268,36 @@ Streams
    :signature: http2-stream-ended? *stream* => *ended?*
    :parameter stream: An instance of :class:`<http2-stream>`.
    :value ended?: A :drm:`<boolean>`.
+
+.. function:: read-stream-fields
+
+   Waits for the header fields of a response. Interim responses, such as those with status 103, are
+   skipped. This is only for clients.
+
+   :signature: read-stream-fields *stream* #key *timeout* => *fields*
+   :parameter stream: An instance of :class:`<http2-stream>`.
+   :parameter #key timeout: How long to wait, in seconds. The default is :drm:`#f`, which means forever.
+   :value fields: A :drm:`<sequence>` of alternating names and values, or :drm:`#f` if they were too large.
+     They aren't checked.
+
+   Signals the same errors as :func:`read-stream`.
+
+.. function:: http2-stream-fields-received?
+
+   Returns whether :func:`read-stream-fields` would return at once.
+
+   :signature: http2-stream-fields-received? *stream* => *received?*
+   :parameter stream: An instance of :class:`<http2-stream>`.
+   :value received?: A :drm:`<boolean>`.
+
+.. function:: http2-stream-trailers
+
+   Returns the fields that a server sent after the body.
+
+   :signature: http2-stream-trailers *stream* => *fields*
+   :parameter stream: An instance of :class:`<http2-stream>`.
+   :value fields: A :drm:`<sequence>` of alternating names and values. It's empty until
+     :func:`read-stream` has returned the end of the body, and always in a server.
 
 .. function:: expect-stream-bytes
 
@@ -277,6 +324,14 @@ Streams
    Signals ``<socket-timeout-error>``, from the ``sockets`` library, if nothing arrives in time, and
    :class:`<http2-stream-error>` if the stream was reset or the connection failed.
 
+.. function:: stream-bytes-available?
+
+   Returns whether :func:`read-stream` would return, or signal an error, at once.
+
+   :signature: stream-bytes-available? *stream* => *available?*
+   :parameter stream: An instance of :class:`<http2-stream>`.
+   :value available?: A :drm:`<boolean>`.
+
 .. function:: write-stream
 
    Sends header fields, part of a body, or both.
@@ -288,7 +343,7 @@ Streams
    :parameter data: A ``<byte-vector>`` or :drm:`<byte-string>`.
    :parameter bpos: The index of the first byte to send.
    :parameter epos: The index after the last byte to send. This may be the same as *bpos*.
-   :parameter end?: Whether this is the end of the response.
+   :parameter end?: Whether this is the end of the request or response.
    :parameter #key timeout: How long to wait, in seconds, each time that the other side has to allow more data.
      The default is :drm:`#f`, which means forever.
 
@@ -296,7 +351,8 @@ Streams
 
 .. function:: reset-stream
 
-   Ends a stream early. Does nothing if both sides have finished with it.
+   Ends a stream early, unless both sides have finished with it. What hasn't been read of the body is
+   discarded.
 
    :signature: reset-stream *stream* *code* => ()
    :parameter stream: An instance of :class:`<http2-stream>`.
@@ -305,11 +361,33 @@ Streams
 .. function:: release-stream
 
    Must be called once for each stream, when it won't be used again. Until then it counts toward a limit,
-   even if the client reset it, so that a client can't make unlimited work by resetting streams.
+   even if the other side reset it, so that a client can't make unlimited work by resetting streams.
 
    :signature: release-stream *stream* => *count*
    :parameter stream: An instance of :class:`<http2-stream>`.
    :value count: The number of streams in the session that still haven't been released.
+
+Header fields
+-------------
+
+.. function:: valid-http2-field?
+
+   Returns whether a header field is allowed in a request or response. The name must be in lowercase, and
+   not one that is about the connection, such as ``transfer-encoding``. Pseudo-header fields, whose names
+   start with a colon, aren't valid.
+
+   :signature: valid-http2-field? *name* *value* => *valid?*
+   :parameter name: A :drm:`<byte-string>`.
+   :parameter value: A :drm:`<byte-string>`.
+   :value valid?: A :drm:`<boolean>`.
+
+.. function:: valid-http2-value?
+
+   Returns whether the value of any field, including a pseudo-header field, is allowed.
+
+   :signature: valid-http2-value? *value* => *valid?*
+   :parameter value: A :drm:`<byte-string>`.
+   :value valid?: A :drm:`<boolean>`.
 
 Errors
 ------
@@ -337,6 +415,15 @@ Errors
    failed.
 
    :superclasses: ``<http-error>``
+
+.. function:: http2-stream-refused?
+
+   Returns whether the other side has said that it did nothing with the request, so that it's safe to send
+   it again.
+
+   :signature: http2-stream-refused? *error* => *refused?*
+   :parameter error: An instance of :class:`<http2-stream-error>`.
+   :value refused?: A :drm:`<boolean>`.
 
 .. _http2-error-codes:
 

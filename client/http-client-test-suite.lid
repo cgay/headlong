@@ -7,3 +7,4 @@ Files: test-suite-library
        response-tests
        request-tests
        tls-tests
+       http2-tests

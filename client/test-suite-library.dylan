@@ -5,6 +5,7 @@ define library http-client-test-suite
   use http-server;
   use http-shared;
   use http-test-certificates;
+  use http2;
   use io;
   use sockets;
   use system;
@@ -23,6 +24,7 @@ define module http-client-test-suite
   use http-server;
   use http-shared;
   use http-test-certificates;
+  use http2;
   use locators,
     import: { <file-locator>, file-locator };
   use operating-system,

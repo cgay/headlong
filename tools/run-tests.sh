@@ -24,4 +24,6 @@ for library in http-server http-client; do
   echo "== $library-test-suite, with TLS"
   HEADLONG_TEST_TLS=1 run $library "$@"
 done
+echo "== http-client-test-suite, with HTTP/2"
+HEADLONG_TEST_TLS=2 run http-client "$@"
 exit $status

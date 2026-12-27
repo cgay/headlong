@@ -608,3 +608,218 @@ end test;
 define function random-below (source, n :: <integer>) => (n :: <integer>)
   random(n, random: source)
 end function;
+
+
+// --------------------------------------------------------------------------------
+// The client's side
+
+// Make a client's session that has received the server's settings, and discard what it sent.
+define function make-client-session () => (test :: <test-session>)
+  let test = make(<test-session>);
+  test.the-session
+    := make(<http2-session>,
+            send: method (bytes, bpos, epos)
+                    put-bytes(test.session-output, bytes, bpos, epos)
+                  end);
+  start-session(test.the-session);
+  test.session-output.byte-buffer-count := 0;
+  input-frame(test, 4, 0, 0, #[]);
+  sent-frames(test);
+  test
+end function;
+
+define function put-get (put :: <function>) => ()
+  put(":method", "GET");
+end function;
+
+// Open a stream and send a request.
+define function send-get (test :: <test-session>, #key end? = #t) => (stream :: <http2-stream>)
+  let stream = open-stream(test.the-session);
+  write-stream(stream, put-get, "", 0, 0, end?);
+  stream
+end function;
+
+define function input-response
+    (test :: <test-session>, id :: <integer>, flags :: <integer>, #rest fields) => ()
+  input-frame(test, 1, flags, id, apply(header-block, test, fields));
+end function;
+
+define test test-client-session-start ()
+  let test = make(<test-session>);
+  let session = make(<http2-session>,
+                     send: method (bytes, bpos, epos)
+                             put-bytes(test.session-output, bytes, bpos, epos)
+                           end);
+  start-session(session);
+  let bytes = test.session-output.byte-buffer-bytes;
+  assert-equal($test-preface,
+               map-as(<string>, curry(as, <character>),
+                      copy-sequence(bytes, end: $test-preface.size)));
+  // SETTINGS_ENABLE_PUSH is 0.
+  assert-equal(#[0, 0, 18, 4, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0],
+               as(<simple-object-vector>,
+                  copy-sequence(bytes, start: $test-preface.size, end: $test-preface.size + 15)));
+end test;
+
+define test test-client-response ()
+  let test = make-client-session();
+  // Numbers are given in the order that requests are sent.
+  let stream3 = open-stream(test.the-session);
+  let stream1 = send-get(test);
+  write-stream(stream3, put-get, "", 0, 0, #t);
+  assert-equal(#(1, 3), map-as(<list>, frame-id, sent-frames(test)));
+  assert-signals(<socket-timeout-error>, read-stream-fields(stream1, timeout: 0.01),
+                 "no response in time is an error");
+  input-response(test, 1, 4, ":status", "103", "a", "b");
+  assert-false(http2-stream-fields-received?(stream1));
+  input-response(test, 1, 4, ":status", "200", "c", "d");
+  assert-true(http2-stream-fields-received?(stream1));
+  assert-equal(#[":status", "200", "c", "d"], as(<vector>, read-stream-fields(stream1)));
+  assert-false(stream-bytes-available?(stream1));
+  input-frame(test, 0, 0, 1, "abc");
+  assert-true(stream-bytes-available?(stream1));
+  input-response(test, 1, 5, "e", "f");
+  let (_, bpos, epos) = read-stream(stream1);
+  assert-equal(3, epos - bpos);
+  let (_, bpos, epos) = read-stream(stream1);
+  assert-equal(bpos, epos);
+  assert-equal(#["e", "f"], as(<vector>, http2-stream-trailers(stream1)));
+  input-response(test, 3, 5, ":status", "204");
+  assert-true(stream3.http2-stream-ended?);
+  assert-equal(1, release-stream(stream1));
+  assert-equal(0, release-stream(stream3));
+  assert-equal(#(), sent(test));
+end test;
+
+define test test-client-connection-errors ()
+  for (item in list(list(1, 5, 2), list(1, 5, 3), list(0, 0, 3), list(3, 0, 3), list(5, 4, 1)))
+    let test = make-client-session();
+    send-get(test);
+    assert-equal($http2-protocol-error,
+                 error-code(curry(input-frame, test, item[0], item[1], item[2], bytes(4))),
+                 "type %d for stream %d", item[0], item[2]);
+  end;
+  let test = make-client-session();
+  assert-equal($http2-protocol-error,
+               error-code(curry(input-frame, test, 4, 0, 0, #[0, 2, 0, 0, 0, 1])),
+               "a server can't allow push");
+end test;
+
+define test test-client-stream-errors ()
+  // Data before the head.
+  let test = make-client-session();
+  let stream = send-get(test);
+  sent-frames(test);
+  input-frame(test, 0, 0, 1, "a");
+  assert-equal(#("RST_STREAM 1/0 1"), sent(test));
+  assert-signals(<http2-stream-error>, read-stream-fields(stream),
+                 "an invalid response is an error");
+  // What was already on its way after a reset is ignored.
+  input-response(test, 1, 4, ":status", "200");
+  input-frame(test, 0, 0, 1, "a");
+  assert-equal(#(), sent(test));
+  // An interim response can't be the last.
+  send-get(test);
+  sent-frames(test);
+  input-response(test, 3, 5, ":status", "100");
+  assert-equal(#("RST_STREAM 3/0 1"), sent(test));
+  // Nothing is sent for a stream that hasn't been started.
+  reset-stream(open-stream(test.the-session), $http2-cancel);
+  flush-session(test.the-session);
+  assert-equal(#(), sent(test));
+end test;
+
+define function refused? (fn :: <function>) => (refused? :: <boolean>)
+  block ()
+    fn();
+    #f
+  exception (err :: <http2-stream-error>)
+    err.http2-stream-refused?
+  end
+end function;
+
+define test test-client-refused-streams ()
+  let test = make-client-session();
+  let streams = map(method (i) send-get(test) end, range(from: 0, below: 3));
+  let unsent = open-stream(test.the-session);
+  input-frame(test, 3, 0, 1, #[0, 0, 0, 7]);
+  assert-true(refused?(curry(read-stream-fields, streams[0])));
+  // GOAWAY, in which the last stream is 3.
+  input-frame(test, 7, 0, 0, #[0, 0, 0, 3, 0, 0, 0, 0]);
+  assert-true(refused?(curry(read-stream-fields, streams[2])));
+  assert-true(refused?(curry(write-stream, unsent, put-get, "", 0, 0, #t)));
+  assert-true(test.the-session.http2-session-closing?);
+  assert-false(open-stream(test.the-session));
+  input-response(test, 3, 5, ":status", "200");
+  assert-true(read-stream-fields(streams[1]));
+  // Any other reset isn't a refusal.
+  let test = make-client-session();
+  let stream = send-get(test);
+  input-frame(test, 3, 0, 1, #[0, 0, 0, 8]);
+  assert-false(refused?(curry(read-stream-fields, stream)));
+end test;
+
+define test test-client-maximum-streams ()
+  let test = make-client-session();
+  input-frame(test, 4, 0, 0, #[0, 3, 0, 0, 0, 2]);
+  let stream = open-stream(test.the-session);
+  assert-true(open-stream(test.the-session));
+  assert-false(open-stream(test.the-session));
+  assert-false(test.the-session.http2-session-closing?);
+  release-stream(stream);
+  assert-true(open-stream(test.the-session));
+end test;
+
+// The server can respond without reading the whole request.
+define test test-client-early-response ()
+  let test = make-client-session();
+  let stream = send-get(test, end?: #f);
+  input-response(test, 1, 4, ":status", "200");
+  input-frame(test, 0, 1, 1, "abc");
+  input-frame(test, 3, 0, 1, bytes(4));
+  assert-signals(<http2-stream-error>, write-stream(stream, #f, "a", 0, 1, #t),
+                 "sending what the server doesn't want is an error");
+  // The connection can end too.
+  fail-session(test.the-session);
+  assert-true(read-stream-fields(stream));
+  let (_, bpos, epos) = read-stream(stream);
+  assert-equal(3, epos - bpos);
+  let (_, bpos, epos) = read-stream(stream);
+  assert-equal(bpos, epos);
+end test;
+
+// The window for a response doesn't become full while the request is being sent.
+define test test-client-receive-window ()
+  let test = make-client-session();
+  let stream = send-get(test, end?: #f);
+  sent-frames(test);
+  input-response(test, 1, 4, ":status", "200");
+  for (i from 0 below 8)
+    input-frame(test, 0, 0, 1, bytes(16384));
+  end;
+  assert-equal(#("WINDOW_UPDATE 1/0 65536", "WINDOW_UPDATE 1/0 65536"), sent(test));
+  write-stream(stream, #f, "", 0, 0, #t);
+  input-frame(test, 0, 0, 1, bytes(16384));
+  assert-equal(#("DATA 1/1 0"), sent(test));
+  // Only the last part hasn't been counted.
+  read-stream(stream);
+  for (i from 0 below 3)
+    input-frame(test, 0, 0, 1, bytes(16384));
+  end;
+  assert-equal(#(), sent(test));
+  read-stream(stream);
+  assert-equal(#("WINDOW_UPDATE 1/0 65536"), sent(test));
+end test;
+
+// A stream that was made before the setting arrived has the same window as others.
+define test test-client-send-window ()
+  let test = make-client-session();
+  let stream = open-stream(test.the-session);
+  input-frame(test, 4, 0, 0, #[0, 4, 0, 0, 0, 5]);
+  sent-frames(test);
+  write-stream(stream, put-get, "", 0, 0, #f);
+  assert-signals(<socket-timeout-error>,
+                 write-stream(stream, #f, bytes(9), 0, 9, #t, timeout: 0.01),
+                 "waiting too long for the window is an error");
+  assert-equal(#("HEADERS 1/4 1", "DATA 1/0 5"), sent(test));
+end test;

@@ -267,7 +267,7 @@ HTTP/2
 
 For the server, every change is also checked with `h2spec <https://github.com/summerwind/h2spec>`_, which
 ``tools/run-h2spec.py`` runs. These are in ``http2-test-suite``, except for those whose names start with
-``test-http2``, which are in ``http-server-test-suite``.
+``test-http2``, which are in ``http-server-test-suite`` or, for clients, ``http-client-test-suite``.
 
 .. list-table::
    :header-rows: 1
@@ -307,6 +307,21 @@ For the server, every change is also checked with `h2spec <https://github.com/su
      - Limits on what a client can make the server do, such as with many resets, empty frames or
        requests for replies.
      - ``test-maximum-streams``, ``test-header-limits``, ``test-too-many-replies``
+   * - RFC 9113, 3.4 and 6.5.2
+     - A client must send the preface first, and can forbid server push. It does.
+     - ``test-client-session-start``, ``test-client-connection-errors``
+   * - RFC 9113, 5.1.2
+     - A client must not have more streams than the server allows.
+     - ``test-client-maximum-streams``, ``test-http2-maximum-streams``
+   * - RFC 9113, 8.1
+     - A client must accept a complete response even if the server doesn't want the rest of the request.
+     - ``test-client-early-response``, ``test-http2-early-error``
+   * - RFC 9113, 8.1.1
+     - A client must not accept a malformed response.
+     - ``test-client-stream-errors``, ``test-http2-responses``
+   * - RFC 9113, 8.7
+     - A request may be sent again if the server says that it wasn't processed.
+     - ``test-client-refused-streams``, ``test-http2-refused-streams``
 
 Deliberate exceptions
 ---------------------

@@ -34,7 +34,11 @@ define function connection-error
 end function;
 
 // A stream can't be used any more, because either side reset it or the connection failed.
-define sealed class <http2-stream-error> (<http-error>) end;
+define sealed class <http2-stream-error> (<http-error>)
+  // Whether the other side has said that it did nothing with the request, so it can be sent again.
+  constant slot http2-stream-refused? :: <boolean> = #f,
+    init-keyword: refused?:;
+end class;
 
 
 // --------------------------------------------------------------------------------
@@ -165,4 +169,29 @@ define function put-header-frames
       loop(next);
     end;
   end;
+end function;
+
+
+// --------------------------------------------------------------------------------
+// Header fields
+
+// These would say how the message is sent, which isn't allowed (section 8.2.2).
+define constant $connection-fields :: <simple-object-vector>
+  = vector("connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade");
+
+// Whether a field is allowed in a request or response. Pseudo-header fields aren't.
+define function valid-http2-field?
+    (name :: <byte-string>, value :: <byte-string>) => (valid? :: <boolean>)
+  valid-header-name?(name)
+    & ~any?(method (char) char >= 'A' & char <= 'Z' end, name)
+    & ~member?(name, $connection-fields, test: \=)
+    & valid-http2-value?(value)
+end function;
+
+define function valid-http2-value? (value :: <byte-string>) => (valid? :: <boolean>)
+  local method blank? (char)
+          char == ' ' | char == '\t'
+        end;
+  valid-header-value?(value)
+    & (empty?(value) | ~(blank?(value.first) | blank?(value.last)))
 end function;

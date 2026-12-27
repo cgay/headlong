@@ -54,6 +54,10 @@ a context of its own:
    let client = make(<http-client>, tls-context: context);
    http-get("https://example.com/", client: client);
 
+HTTP/2 is used for an ``https`` URL if the server supports it, and otherwise HTTP/1.1. Requests that are
+made at the same time then share one connection. For a client with a context of its own that must be
+allowed by the context, with ``protocols: #("h2", "http/1.1")``.
+
 The constants for status codes, such as ``$status-ok``, are in
 the :doc:`http-shared`. This library also exports ``<parameters>``, ``add-parameter`` and
 ``read-body-bytes`` from there.
@@ -102,7 +106,9 @@ Requests
 
    If the server closes a connection that was used before, without sending any of the response, the
    request is sent again on a new connection, but only if the method is one that can safely be
-   repeated: ``GET``, ``HEAD``, ``PUT``, ``DELETE``, ``OPTIONS``, ``TRACE`` or ``QUERY``.
+   repeated: ``GET``, ``HEAD``, ``PUT``, ``DELETE``, ``OPTIONS``, ``TRACE`` or ``QUERY``. With HTTP/2 the
+   server can say that it ignored a request, and then any request is sent again, up to three times, unless
+   the body is a stream.
 
    Signals:
 
@@ -239,7 +245,8 @@ Responses
    has already been read, so nothing has to be closed. Otherwise use ``close``, or
    :macro:`with-http-response`, which does that. After reading to the end of the body the connection
    can be used for another request, even before the response is closed. If it is closed before the
-   end, the connection is kept only if the rest of the body has already arrived.
+   end, the connection is kept only if the rest of the body has already arrived. With HTTP/2 it's
+   always kept, and the server is told not to send the rest.
 
    Reading signals an error if the body is invalid, exceeds a limit or is incomplete, or for a
    problem with the network, as described for :func:`http-request`.
@@ -261,7 +268,7 @@ Responses
 
    :signature: client-response-reason *response* => *reason*
    :parameter response: An instance of :class:`<client-response>`.
-   :value reason: A :drm:`<byte-string>`, which may be empty.
+   :value reason: A :drm:`<byte-string>`, which may be empty. With HTTP/2 it always is.
 
 .. function:: client-response-header
 
@@ -336,7 +343,8 @@ Clients
      is the name and version of this library.
    :keyword maximum-redirects: How many redirects to follow for one request. The default is 10.
    :keyword maximum-connections: The number of connections that may be open at once for each scheme,
-     host and port. Other requests wait, for up to the connect timeout. The default is 100.
+     host and port. Other requests wait, for up to the connect timeout. The default is 100. With HTTP/2
+     another connection is opened only when the server doesn't allow more requests on the others.
    :keyword connect-timeout: How long to wait for a connection, including starting TLS. The default is
      30 seconds.
    :keyword read-timeout: How long to wait each time for more of a response, or to send each part of
@@ -347,7 +355,9 @@ Clients
      seconds.
    :keyword tls-context: An instance of ``<tls-client-context>``, from the ``tls-sockets`` library, for
      ``https`` URLs. The default is :drm:`#f`, to use one that is shared by all clients and trusts the
-     same authorities as the system. Closing the client doesn't close the context.
+     same authorities as the system. Its ``protocols:`` should be ``#("h2", "http/1.1")``, or
+     ``#("http/1.1")`` not to use HTTP/2, which is also the case without ``protocols:``. Closing the client
+     doesn't close the context.
 
    Timeouts are in seconds, and may be any positive :drm:`<real>`. All except the idle timeout may
    also be :drm:`#f`, to wait forever.

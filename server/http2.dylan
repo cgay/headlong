@@ -350,10 +350,6 @@ define function recover-from-http2-error
   end;
 end function;
 
-// These would say how the message is sent, which isn't allowed (section 8.2.2).
-define constant $connection-fields :: <simple-object-vector>
-  = vector("connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade");
-
 // Set up the request, which includes parsing the same head as HTTP/1.1 would have, so that the
 // same checks and limits apply. Returns #f if it isn't valid HTTP/2.
 define function prepare-http2-request
@@ -428,9 +424,7 @@ define function put-http1-head
     end,
     method check-field (name :: <byte-string>, value :: <byte-string>, invalid :: <function>)
       regular? := #t;
-      if (~valid-header-name?(name)
-            | any?(method (char) char >= 'A' & char <= 'Z' end, name)
-            | member?(name, $connection-fields, test: \=)
+      if (~valid-http2-field?(name, value)
             | (name = "te" & ~string-equal-ic?(value, "trailers")))
         invalid();
       end;
@@ -450,10 +444,10 @@ define function put-http1-head
     for (i :: <integer> from 0 below fields.size by 2)
       let name :: <byte-string> = fields[i];
       let value :: <byte-string> = fields[i + 1];
-      if (~valid-header-value?(value) | edge-blank?(value))
-        invalid();
-      end;
       if (~empty?(name) & name[0] == ':')
+        if (~valid-http2-value?(value))
+          invalid();
+        end;
         check-pseudo-field(name, value, invalid);
       else
         check-field(name, value, invalid);
@@ -496,13 +490,6 @@ define function put-http1-head
     put-string(text, "\r\n");
     #t
   end
-end function;
-
-define function edge-blank? (value :: <byte-string>) => (blank? :: <boolean>)
-  local method blank? (char)
-          char == ' ' | char == '\t'
-        end;
-  ~empty?(value) & (blank?(value.first) | blank?(value.last))
 end function;
 
 define constant $no-bytes :: <byte-vector> = make(<byte-vector>, size: 0);

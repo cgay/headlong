@@ -6,8 +6,11 @@ define function lines (#rest lines) => (string :: <string>)
   join(map(method (line) concatenate(line, "\r\n") end, lines), "")
 end function;
 
-// If this is true the tests use TLS wherever they can, so that everything is tested both ways.
-define constant $tls? :: <boolean> = environment-variable("HEADLONG_TEST_TLS") = "1";
+// If this is "1" the tests use TLS wherever they can, and if it's "2" they also use HTTP/2 with
+// real servers, so that everything is tested in every way.
+define constant $test-tls :: false-or(<string>) = environment-variable("HEADLONG_TEST_TLS");
+define constant $http2? :: <boolean> = $test-tls = "2";
+define constant $tls? :: <boolean> = $test-tls = "1" | $http2?;
 
 // Return the name of a file made by write-test-certificates.
 define function certificate-file (name :: <string>) => (file :: <file-locator>)
@@ -33,13 +36,16 @@ end function;
 define function client-context
     (#key name :: <string> = "localhost") => (context :: <tls-client-context>)
   make(<tls-client-context>,
-       certificate-authorities: certificate-file(concatenate(name, ".crt")))
+       certificate-authorities: certificate-file(concatenate(name, ".crt")),
+       protocols: #("h2", "http/1.1"))
 end function;
 
 // Return a listener on a free port.
 define function free-listener () => (listener :: type-union(<string>, <tls-listener>))
   if ($tls?)
-    make(<tls-listener>, address: "127.0.0.1:0", context: server-context())
+    make(<tls-listener>,
+         address: "127.0.0.1:0",
+         context: server-context(protocols: if ($http2?) #("h2") else #("http/1.1") end))
   else
     "127.0.0.1:0"
   end
@@ -88,9 +94,9 @@ define function accept-client
   if (context) start-tls(sock, context, timeout: 5) else sock end
 end function;
 
-// Accept one connection for each member of `scripts`, one at a time, and call that member with the
-// socket. The connection is closed when it returns. This is for responses that a real server wouldn't
-// send, or not reliably. Returns when both `fn` and the last script have.
+// Accept one connection for each member of `scripts`, one at a time, and call that member with
+// the socket. The connection is closed when it returns. This is for responses that a real server
+// wouldn't send, or not reliably. Returns when both `fn` and the last script have.
 define function call-with-scripts
     (scripts :: <sequence>, fn :: <function>, #rest client-options) => ()
   with-socket (listener = make(<tcp-server-socket>, address: "127.0.0.1", port: 0))
