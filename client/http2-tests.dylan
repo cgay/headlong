@@ -43,8 +43,8 @@ end function;
 
 // Serve connections one after another, each with an HTTP/2 session that calls `respond` with the
 // session, the stream, the fields of the request and the index of the request. It's called by the
-// thread that receives, so it can't wait. If it returns #f the connection is closed. Then call `fn`
-// with the start of a URL and a client.
+// thread that receives, so it can't wait. If it returns #f the connection is closed. Then call
+// `fn` with the start of a URL and a client.
 define function call-with-http2-script
     (respond :: <function>, fn :: <function>, #rest client-options) => ()
   let index = 0;
@@ -331,6 +331,48 @@ define test test-http2-closed-client ()
        assert-equal("Hello, world!", response.client-response-text);
        wait-for-counts(client, url, #[0, 0]);
      end);
+end test;
+
+// The server gets a proper goodbye when a client closes an idle connection.
+define test test-http2-goodbye ()
+  with-socket (listener = make(<tcp-server-socket>, address: "127.0.0.1", port: 0))
+    let context = server-context(protocols: $h2-protocols);
+    let result = #f;
+    let thread
+      = make(<thread>,
+             function: method ()
+                         let sock = accept-client(listener, context);
+                         let session
+                           = make(<http2-session>,
+                                  send: method (bytes, bpos, epos)
+                                          send-bytes(sock, bytes, start: bpos, end: epos);
+                                        end,
+                                  receive-request: method (stream, fields)
+                                                     respond-hello(stream);
+                                                   end);
+                         start-session(session);
+                         result := block ()
+                                     let buffer = sock.socket-input-buffer;
+                                     while (receive-bytes(sock, timeout: 5) > 0)
+                                       buffer.buffer-bpos
+                                         := process-session-input
+                                              (session, buffer.buffer-data,
+                                               buffer.buffer-bpos, buffer.buffer-epos);
+                                       flush-session(session);
+                                     end;
+                                     session.http2-session-closing?
+                                   exception (err :: <error>)
+                                     format-to-string("%s", err)
+                                   end;
+                         close(sock);
+                       end);
+    let client = make(<http-client>, tls-context: client-context());
+    http-get(format-to-string("https://127.0.0.1:%d", listener.socket-port), client: client);
+    sleep(0.05);
+    close(client);
+    join-thread(thread);
+    assert-equal(#t, result);
+  end;
 end test;
 
 define test test-http2-timeouts ()

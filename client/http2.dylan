@@ -124,7 +124,8 @@ define function retire-connection (conn :: <http2-client-connection>) => ()
     conn.%pool.%shared := remove(conn.%pool.%shared, conn);
   end;
   if (conn.%session.http2-session-active-count == 0 & ~conn.%input-ended?)
-    // This wakes the thread, which does the rest.
+    // This wakes the thread, which does the rest. It waits for the descriptor when it isn't using
+    // OpenSSL, which would send the server an alert.
     block ()
       shutdown(conn.%socket.socket-descriptor, #"input");
     exception (<socket-error>)
@@ -213,26 +214,38 @@ define function read-http2 (conn :: <http2-client-connection>) => ()
     if (continue?)
       let timeout = max(remaining, 1) / 1000.0d0;
       let timeout = if (blocked?) min(timeout, $output-retry-interval) else timeout end;
-      let nbytes = block ()
-                     receive-bytes(sock, timeout: timeout)
-                   exception (<socket-timeout-error>)
-                     #f
-                   end;
-      if (nbytes ~== 0)
-        if (nbytes)
-          conn.%last-input := monotonic-milliseconds();
-          buffer.buffer-bpos
-            := process-session-input(session, buffer.buffer-data, buffer.buffer-bpos,
-                                     buffer.buffer-epos);
-          if (buffer.buffer-bpos == buffer.buffer-epos)
-            buffer.buffer-bpos := 0;
-            buffer.buffer-epos := 0;
-          end;
-        end;
+      if (~input-waiting?(sock))
+        // After this, look at the state of the connection again before receiving.
+        wait-for-socket(sock.socket-descriptor, timeout: timeout);
+        loop();
+      elseif (receive-bytes(sock, timeout: client.%read-timeout) > 0)
+        conn.%last-input := monotonic-milliseconds();
+        buffer.buffer-bpos
+          := process-session-input(session, buffer.buffer-data, buffer.buffer-bpos,
+                                   buffer.buffer-epos);
         loop();
       end;
     end;
   end iterate;
+end function;
+
+// Whether receiving would return at once, because there is input or it has ended.
+define function input-waiting? (sock :: <tls-socket>) => (waiting? :: <boolean>)
+  let buffer = sock.socket-input-buffer;
+  if (buffer.buffer-bpos == buffer.buffer-epos)
+    buffer.buffer-bpos := 0;
+    buffer.buffer-epos := 0;
+    wait-for-socket(sock, timeout: 0)
+  else
+    // For a socket, part of a frame that is already in the buffer counts too. Look past it.
+    let bpos = buffer.buffer-bpos;
+    buffer.buffer-bpos := buffer.buffer-epos;
+    block ()
+      wait-for-socket(sock, timeout: 0)
+    cleanup
+      buffer.buffer-bpos := bpos;
+    end
+  end
 end function;
 
 define function close-http2-connection (conn :: <http2-client-connection>) => ()
