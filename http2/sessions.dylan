@@ -285,17 +285,26 @@ define function wake-changed-streams (session :: <http2-session>) => ()
   end;
 end function;
 
+// Return the streams that threads are waiting for. The lock is needed although the list is never
+// modified. Without it, some processors may show this thread a new pair in the list before what
+// another thread has just stored in that pair.
+define function waiting-streams (session :: <http2-session>) => (streams :: <list>)
+  with-lock (session.%lock)
+    session.%waiting
+  end
+end function;
+
 // Wake the threads that are waiting for any stream. Call this and wake-stream after releasing the
 // lock.
 define function wake-streams (session :: <http2-session>) => ()
-  for (stream :: <http2-stream> in session.%waiting)
+  for (stream :: <http2-stream> in session.waiting-streams)
     release-all(stream.%changed);
   end;
 end function;
 
 // Wake only those that are waiting for one stream, because there may be many others.
 define function wake-stream (session :: <http2-session>, id :: <integer>) => ()
-  for (stream :: <http2-stream> in session.%waiting)
+  for (stream :: <http2-stream> in session.waiting-streams)
     if (stream.http2-stream-id == id)
       release-all(stream.%changed);
     end;
