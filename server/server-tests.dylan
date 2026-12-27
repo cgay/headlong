@@ -132,6 +132,7 @@ define test test-one-worker ()
                  end);
      end,
      method (port)
+       // With TLS, connect-to would wait here for sock3.
        with-socket (sock1 = connect-to(port), sock2 = connect-to(port), sock3 = connect-to(port))
          let socks = list(sock1, sock2, sock3);
          for (sock in socks)
@@ -146,10 +147,11 @@ define test test-one-worker ()
   assert-equal(1, most);
 end test;
 
-define test test-maximum-connections ()
+define test test-maximum-connections (when: method () ~$tls? end)
   call-with-server
     (add-hello,
      method (port)
+       // With TLS, connect-to would wait here for sock3.
        with-socket (sock1 = connect-to(port), sock2 = connect-to(port), sock3 = connect-to(port))
          for (sock in list(sock1, sock2))
            send-bytes(sock, request-text("GET /hello"));

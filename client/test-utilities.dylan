@@ -6,6 +6,56 @@ define function lines (#rest lines) => (string :: <string>)
   join(map(method (line) concatenate(line, "\r\n") end, lines), "")
 end function;
 
+// If this is true the tests use TLS wherever they can, so that everything is tested both ways.
+define constant $tls? :: <boolean> = environment-variable("HEADLONG_TEST_TLS") = "1";
+
+// Return the name of a file made by write-test-certificates.
+define function certificate-file (name :: <string>) => (file :: <file-locator>)
+  let directory = test-temp-directory();
+  let file = file-locator(directory, name);
+  if (~file-exists?(file))
+    write-test-certificates(directory);
+  end;
+  file
+end function;
+
+// Return a context for a server with the certificate that has the given name.
+define function server-context
+    (#key name :: <string> = "localhost", protocols = #("http/1.1"))
+ => (context :: <tls-server-context>)
+  make(<tls-server-context>,
+       certificate-file: certificate-file(concatenate(name, ".crt")),
+       key-file: certificate-file(concatenate(name, ".key")),
+       protocols: protocols)
+end function;
+
+// Return a context for a client that trusts only the certificate that has the given name.
+define function client-context
+    (#key name :: <string> = "localhost") => (context :: <tls-client-context>)
+  make(<tls-client-context>,
+       certificate-authorities: certificate-file(concatenate(name, ".crt")))
+end function;
+
+// Return a listener on a free port.
+define function free-listener () => (listener :: type-union(<string>, <tls-listener>))
+  if ($tls?)
+    make(<tls-listener>, address: "127.0.0.1:0", context: server-context())
+  else
+    "127.0.0.1:0"
+  end
+end function;
+
+define constant $url-start :: <string>
+  = concatenate(if ($tls?) "https" else "http" end, "://127.0.0.1:");
+
+define function make-client (#rest options) => (client :: <http-client>)
+  if ($tls?)
+    apply(make, <http-client>, tls-context: client-context(), options)
+  else
+    apply(make, <http-client>, options)
+  end
+end function;
+
 // Return a response with the given status line and header lines, and a body.
 define function response-text
     (status :: <string>, body :: <string>, #rest header-lines) => (text :: <string>)
@@ -19,16 +69,23 @@ define constant $hello-response :: <string>
 // it, and a client.
 define function call-with-server
     (add-routes :: <function>, fn :: <function>, #rest client-options) => ()
-  let server = make(<http-server>, listeners: #("127.0.0.1:0"));
+  let server = make(<http-server>, listeners: list(free-listener()));
   add-routes(server);
   start-server(server);
-  let client = apply(make, <http-client>, client-options);
+  let client = apply(make-client, client-options);
   block ()
-    fn(format-to-string("http://127.0.0.1:%d", server.http-server-ports[0]), client);
+    fn(format-to-string("%s%d", $url-start, server.http-server-ports[0]), client);
   cleanup
     close(client);
     stop-server(server, timeout: 5);
   end;
+end function;
+
+define function accept-client
+    (listener :: <server-socket>, context :: false-or(<tls-server-context>))
+ => (sock :: <client-socket>)
+  let sock = accept(listener, timeout: 5);
+  if (context) start-tls(sock, context, timeout: 5) else sock end
 end function;
 
 // Accept one connection for each member of `scripts`, one at a time, and call that member with the
@@ -38,12 +95,13 @@ define function call-with-scripts
     (scripts :: <sequence>, fn :: <function>, #rest client-options) => ()
   with-socket (listener = make(<tcp-server-socket>, address: "127.0.0.1", port: 0))
     let failure = #f;
+    let context = $tls? & server-context();
     let thread
       = make(<thread>,
              function: method ()
                          block ()
                            for (script in scripts)
-                             with-socket (sock = accept(listener, timeout: 5))
+                             with-socket (sock = accept-client(listener, context))
                                sock.socket-timeout := 5;
                                socket-option(sock, $tcp-nodelay) := 1;
                                script(sock);
@@ -53,9 +111,9 @@ define function call-with-scripts
                            failure := format-to-string("%s", err);
                          end;
                        end);
-    let client = apply(make, <http-client>, client-options);
+    let client = apply(make-client, client-options);
     block ()
-      fn(format-to-string("http://127.0.0.1:%d", listener.socket-port), client);
+      fn(format-to-string("%s%d", $url-start, listener.socket-port), client);
     cleanup
       close(client);
       join-thread(thread);

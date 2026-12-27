@@ -36,6 +36,14 @@ jobs:
       - name: Install dependencies
         run: deft update
 
+      # Ubuntu has it already. The compiler and the linker look in the directories in these variables.
+      - name: Install OpenSSL
+        if: runner.os == 'macOS'
+        run: |
+          brew install openssl@3
+          echo "CPATH=$(brew --prefix openssl@3)/include" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$(brew --prefix openssl@3)/lib" >> "$GITHUB_ENV"
+
       - name: Build everything
         run: deft build --all
 

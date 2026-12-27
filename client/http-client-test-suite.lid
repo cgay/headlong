@@ -6,3 +6,4 @@ Files: test-suite-library
        connections-tests
        response-tests
        request-tests
+       tls-tests

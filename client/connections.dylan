@@ -28,6 +28,10 @@ define sealed class <http-client> (<closable-object>)
   constant slot %idle-timeout :: <real> = 30,
     init-keyword: idle-timeout:;
 
+  // For https URLs. #f means to use the default, which isn't made until it's needed.
+  constant slot %tls-context :: false-or(<tls-client-context>) = #f,
+    init-keyword: tls-context:;
+
   // The lock is for the slots below. It isn't held while connecting or transferring data.
   constant slot %lock :: <simple-lock> = make(<simple-lock>);
   // Call release-all on this only after releasing the lock. In Open Dylan 2026.2 a wait-for whose
@@ -94,6 +98,23 @@ define method close (client :: <http-client>, #key) => ()
 end method;
 
 define constant $default-client :: <http-client> = make(<http-client>);
+
+// The only protocol that can be used inside TLS so far.
+define constant $http-1-1 :: <byte-string> = "http/1.1";
+
+// Shared by all clients that don't have their own. Making one takes a while, because it loads the
+// certificates of all the authorities that the system trusts.
+define variable *default-tls-context* :: false-or(<tls-client-context>) = #f;
+define constant $default-tls-context-lock :: <simple-lock> = make(<simple-lock>);
+
+define function tls-context (client :: <http-client>) => (context :: <tls-client-context>)
+  client.%tls-context
+    | with-lock ($default-tls-context-lock)
+        *default-tls-context*
+          | (*default-tls-context*
+               := make(<tls-client-context>, protocols: vector($http-1-1)))
+      end
+end function;
 
 // Return the number of connections to a host that are open, and how many of those are idle.
 define function client-connection-counts
@@ -185,18 +206,24 @@ define function open-connection
  => (conn :: <client-connection>)
   let conn = #f;
   block ()
-    if (url.%scheme = "https")
-      client-error("https URLs are not supported yet: %s", url.url-string);
-    end;
+    let https? = url.%scheme = "https";
+    let context = https? & tls-context(client);
+    let timeout = limit-timeout(timeouts, timeouts.%connect);
+    let deadline = timeout & monotonic-milliseconds() + ceiling(timeout * 1000);
     let data = make(<byte-vector>, size: $input-buffer-bytes, fill: 0);
     let sock = make(<tcp-client-socket>,
                     address: url.%host,
                     port: url.%port,
                     input-buffer: make(<socket-buffer>, data: data),
-                    timeout: limit-timeout(timeouts, timeouts.%connect));
+                    timeout: timeout);
     // The last part of a request would otherwise be delayed until the server acknowledges the
     // part before it.
     socket-option(sock, $tcp-nodelay) := 1;
+    if (https?)
+      let remaining = deadline & max(0, deadline - monotonic-milliseconds()) / 1000.0d0;
+      sock := start-tls(sock, context, host-name: url.%host, timeout: remaining);
+      check-protocol(sock);
+    end;
     conn := make(<client-connection>,
                  socket: sock,
                  pool: pool,
@@ -206,6 +233,16 @@ define function open-connection
       forget-connection(client, pool);
     end;
   end
+end function;
+
+// A context from the application might offer other protocols.
+define function check-protocol (sock :: <tls-socket>) => ()
+  let protocol = sock.tls-protocol;
+  if (protocol & protocol ~= $http-1-1)
+    close(sock, abort?: #t);
+    client-error("the server chose to use the protocol %=, but only %= is supported",
+                 protocol, $http-1-1);
+  end;
 end function;
 
 // Whether an idle connection hasn't expired, and the server hasn't closed it. If it has sent

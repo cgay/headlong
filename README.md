@@ -1,7 +1,7 @@
 # headlong
 
 An HTTP client and server for [Dylan](https://opendylan.org). The client and server
-libraries are implemented, except for HTTPS and HTTP/2. See [complete-plan.md](complete-plan.md).
+libraries support HTTP/1.1, with and without TLS, but not HTTP/2 yet. See [complete-plan.md](complete-plan.md).
 
 | Directory | Library       | Purpose                                        |
 |-----------|---------------|------------------------------------------------|
@@ -25,7 +25,16 @@ The [documentation](doc/source/headlong.rst) describes what that may contain.
 
 ## Building and testing
 
-Open Dylan 2026.2 or later is required. Run these commands in the top-level directory. The
+Open Dylan 2026.2 or later is required, and OpenSSL with its headers. On Debian and Ubuntu that is
+the `libssl-dev` package. On macOS, install it with Homebrew, and say where it is before building:
+
+```shell
+brew install openssl@3
+export CPATH="$(brew --prefix openssl@3)/include"
+export LIBRARY_PATH="$(brew --prefix openssl@3)/lib"
+```
+
+Run these commands in the top-level directory. The
 first installs dependencies.
 
 ```shell

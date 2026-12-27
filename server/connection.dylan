@@ -12,8 +12,11 @@ define constant <connection-phase>
 define sealed class <connection> (<object>)
   constant slot %server :: <http-server>,
     required-init-keyword: server:;
-  constant slot %socket :: <client-socket>,
+  slot %socket :: <client-socket>,
     required-init-keyword: socket:;
+  // If this isn't #f, TLS must be started before anything else, and then this is set to #f.
+  slot %tls-context :: false-or(<tls-server-context>) = #f,
+    init-keyword: tls-context:;
   constant slot %client-address :: <byte-string>,
     required-init-keyword: client-address:;
   // Determines which buffer of the access log is used.
@@ -58,17 +61,44 @@ define inline function reset-if-empty (buffer :: <socket-buffer>) => ()
   end;
 end function;
 
+// OpenSSL has to do everything on a connection that uses TLS, so the functions that work directly
+// with the descriptor can't be used.
+define inline function tls? (conn :: <connection>) => (tls? :: <boolean>)
+  instance?(conn.%socket, <tls-socket>)
+end function;
+
 // Receive at least one byte into `buffer`. Returns 0 if the client has closed its end.
 define function receive-into
     (conn :: <connection>, buffer :: <socket-buffer>, timeout :: <timeout>)
  => (nbytes :: <integer>)
   reset-if-empty(buffer);
   conn.%input-ok? := #f;
-  let nbytes = try-receive(conn.%socket, buffer)
-                 | receive-bytes(conn.%socket.socket-descriptor,
-                                 buffer: buffer, timeout: timeout);
+  let nbytes = if (conn.tls?)
+                 receive-tls(conn.%socket, buffer, timeout)
+               else
+                 try-receive(conn.%socket, buffer)
+                   | receive-bytes(conn.%socket.socket-descriptor,
+                                   buffer: buffer, timeout: timeout)
+               end;
   conn.%input-ok? := #t;
   nbytes
+end function;
+
+// A <tls-socket> only receives into its own buffer.
+define function receive-tls
+    (sock :: <tls-socket>, buffer :: <socket-buffer>, timeout :: <timeout>)
+ => (nbytes :: <integer>)
+  let own = sock.socket-input-buffer;
+  if (buffer == own)
+    receive-bytes(sock, timeout: timeout)
+  else
+    exchange-buffers(own, buffer);
+    block ()
+      receive-bytes(sock, timeout: timeout)
+    cleanup
+      exchange-buffers(own, buffer);
+    end
+  end
 end function;
 
 // The timeout applies to each piece of this size, so that a large response can be sent to a
@@ -82,7 +112,7 @@ define function send-all
   iterate loop (bpos :: <integer> = bpos)
     if (bpos < epos)
       let limit = min(epos, bpos + $maximum-send-bytes);
-      let next = bpos + try-send(conn.%socket, bytes, bpos, limit);
+      let next = if (conn.tls?) bpos else bpos + try-send(conn.%socket, bytes, bpos, limit) end;
       if (next < limit)
         send-bytes(conn.%socket, bytes, start: next, end: limit, timeout: timeout);
       end;
@@ -110,6 +140,10 @@ define function prepare-connection (conn :: <connection>) => ()
     socket-option(sock, $tcp-nodelay) := 1;
   end;
   set-idle(conn);
+  if (conn.%tls-context)
+    // Unlike a request, this should start at once.
+    conn.%deadline := timeout-deadline(conn.%server.%head-timeout);
+  end;
 end function;
 
 define function set-idle (conn :: <connection>) => ()
@@ -125,6 +159,45 @@ end function;
 // Serve requests until the connection should be closed, or there is nothing to do until the client
 // sends more. The caller closes it, or gives it to the poller.
 define function serve-connection (conn :: <connection>) => (next :: <next-step>)
+  let next = if (conn.%tls-context) start-connection-tls(conn) else #"request" end;
+  if (next == #"request") serve-until-idle(conn) else next end
+end function;
+
+// Start using TLS, once the client has sent something. Until then this returns #"wait", so that
+// connections that never do anything don't keep workers busy.
+define function start-connection-tls (conn :: <connection>) => (next :: <next-step>)
+  let server = conn.%server;
+  let input? = wait-for-socket(conn.%socket, timeout: brief-timeout(conn));
+  let remaining = conn.%deadline & conn.%deadline - monotonic-milliseconds();
+  if (server.%stopping? | (remaining & remaining <= 0))
+    #"close"
+  elseif (~input?)
+    #"wait"
+  else
+    block ()
+      let sock = start-tls(conn.%socket, conn.%tls-context,
+                           timeout: remaining & remaining / 1000.0d0);
+      conn.%socket := sock;
+      conn.%tls-context := #f;
+      let protocol = sock.tls-protocol;
+      if (protocol & protocol ~= "http/1.1")
+        report-error(server, "the TLS context of a listener has the protocol %=, but only"
+                       " \"http/1.1\" is supported", protocol);
+        #"close"
+      else
+        set-idle(conn);
+        #"request"
+      end
+    exception (err :: <socket-error>)
+      // This is usually the client's fault, and there may be many of these.
+      report-problem(server, $debug-level, "error starting TLS for %s: %s",
+                     conn.%client-address, error-message(err));
+      #"close"
+    end
+  end
+end function;
+
+define function serve-until-idle (conn :: <connection>) => (next :: <next-step>)
   let next = iterate loop ()
                // The handler for errors is outside the loop over requests, so that establishing it
                // isn't part of the cost of a request.
@@ -224,26 +297,46 @@ end function;
 define function receive-briefly
     (conn :: <connection>, buffer :: <socket-buffer>) => (nbytes :: false-or(<integer>))
   let polled? = conn.%polled?;
-  conn.%polled? := #f;
   reset-if-empty(buffer);
-  // On a busy connection this is the only system call needed to receive a request.
-  try-receive(conn.%socket, buffer)
-    | begin
-        let deadline = conn.%deadline;
-        let milliseconds
-          = if (polled? | work-waiting?(conn.%server.%workers))
-              0
-            elseif (deadline)
-              max(0, min($brief-milliseconds, deadline - monotonic-milliseconds()))
-            else
-              $brief-milliseconds
-            end;
-        // If the poller said there was input there may be an error, or no space in the buffer.
-        // receive-into deals with both.
-        (polled? | milliseconds > 0)
-          & wait-for-socket(conn.%socket.socket-descriptor, timeout: milliseconds / 1000.0d0)
-          & receive-into(conn, buffer, 0)
-      end
+  if (conn.tls?)
+    // There may be data that OpenSSL has already received, which the poller doesn't know about. So
+    // this must look even if there's no time to wait. It can't use wait-for-socket, because that
+    // also returns true if there is part of a head in the buffer.
+    block ()
+      receive-into(conn, buffer, brief-timeout(conn))
+    exception (<socket-timeout-error>)
+      conn.%input-ok? := #t;
+      #f
+    end
+  else
+    // On a busy connection this is the only system call needed to receive a request.
+    try-receive(conn.%socket, buffer)
+      | begin
+          let timeout = brief-timeout(conn);
+          // If the poller said there was input there may be an error, or no space in the buffer.
+          // receive-into deals with both.
+          (polled? | timeout > 0)
+            & wait-for-socket(conn.%socket.socket-descriptor, timeout: timeout)
+            & receive-into(conn, buffer, 0)
+        end
+  end
+end function;
+
+// Return how long a worker should wait for input itself, in seconds. It's 0 if the poller has just
+// waited for it.
+define function brief-timeout (conn :: <connection>) => (timeout :: <double-float>)
+  let polled? = conn.%polled?;
+  let deadline = conn.%deadline;
+  conn.%polled? := #f;
+  let milliseconds
+    = if (polled? | work-waiting?(conn.%server.%workers))
+        0
+      elseif (deadline)
+        max(0, min($brief-milliseconds, deadline - monotonic-milliseconds()))
+      else
+        $brief-milliseconds
+      end;
+  milliseconds / 1000.0d0
 end function;
 
 // Send what remains of the response and skip what remains of the request. Returns true if the
@@ -341,6 +434,8 @@ define function drain-before-close (conn :: <connection>) => ()
   let deadline = monotonic-milliseconds() + $linger-milliseconds;
   let buffer = conn.%socket.socket-input-buffer;
   block ()
+    // With TLS there is something to send, which the client might not have space for.
+    conn.%socket.socket-timeout := $linger-milliseconds / 1000.0d0;
     shutdown(conn.%socket, #"output");
     iterate loop (total :: <integer> = 0)
       buffer.buffer-bpos := buffer.buffer-epos;

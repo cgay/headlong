@@ -58,6 +58,7 @@ define test test-load-config ()
 end test;
 
 define test test-invalid-config ()
+  write-test-certificates(test-temp-directory());
   let host = "\n[[host]]\n[[host.directory]]\nurl = '/'\npath = '.'\n";
   // The text of a file, and how the message must start after the name of the file.
   for (item in list(list("a", ": line 1, column 2: expected '='"),
@@ -79,6 +80,21 @@ define test test-invalid-config ()
                          ":3:1: \"port\" in [[listener]] must be an integer from 0 to 65535"),
                     list("[[listener]]\naddress = '[::1]'\nport = 1",
                          ":2:1: invalid address \"[::1]\""),
+                    list("[[listener]]\naddress = 'a'\nport = 1\ncertificate = 'a'",
+                         ":4:1: \"certificate\" needs \"key\""),
+                    list("[[listener]]\naddress = 'a'\nport = 1\nkey = 'a'",
+                         ":4:1: \"key\" needs \"certificate\""),
+                    list(concatenate($listener-lines, "certificate = 'missing.crt'\nkey = 'a'\n",
+                                     host),
+                         ":4:1: can't load the certificate in "),
+                    list(concatenate($listener-lines, "certificate = 'localhost.crt'\n",
+                                     "key = 'other.key'\n", host),
+                         ":4:1: can't use the key in "),
+                    list(concatenate($listener-lines, "[[host]]\ncertificate = 'a'\nkey = 'b'"),
+                         ":5:1: a [[host]] with a \"certificate\" must have \"names\""),
+                    list(concatenate($listener-lines, "[[host]]\nnames = ['a']\n",
+                                     "certificate = 'a'\nkey = 'b'"),
+                         ":6:1: a [[host]] can have a \"certificate\" only if"),
                     list(concatenate($listener-lines, host, "x = 1"),
                          ":9:1: unknown key \"x\" in [[host.directory]]"),
                     list(concatenate($listener-lines, host, "listing = 1"),

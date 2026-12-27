@@ -4,8 +4,16 @@ Synopsis: Starting and stopping a server, and accepting connections
 
 define constant <server-state> = one-of(#"new", #"running", #"stopping", #"stopped");
 
+// An address on which connections use TLS.
+define sealed class <tls-listener> (<object>)
+  constant slot %address :: <string>,
+    required-init-keyword: address:;
+  constant slot %context :: <tls-server-context>,
+    required-init-keyword: context:;
+end class;
+
 define sealed class <http-server> (<router>)
-  // Strings, as given by the user.
+  // As given by the user: "host:port", or instances of <tls-listener>.
   constant slot %listeners :: <sequence>,
     required-init-keyword: listeners:;
   constant slot %limits :: <http-limits> = make(<http-limits>),
@@ -45,7 +53,7 @@ define sealed class <http-server> (<router>)
   slot %state :: <server-state> = #"new";
   slot %sockets :: <sequence> = #();
   slot %acceptors :: <sequence> = #(); // Threads
-  // Maps socket descriptors to open connections.
+  // The open connections. Each is its own key.
   constant slot %connections :: <table> = make(<table>);
   // Set at the same time as %state, but may be read without the lock.
   slot %stopping? :: <boolean> = #f;
@@ -72,8 +80,17 @@ define method initialize (server :: <http-server>, #key) => ()
     end;
   end;
   // Find mistakes now, rather than when the server is started.
-  do(parse-listener, server.%listeners);
+  do(compose(parse-listener, listener-address), server.%listeners);
 end method;
+
+define function listener-address (listener :: <object>) => (address :: <string>)
+  select (listener by instance?)
+    <string> => listener;
+    <tls-listener> => listener.%address;
+    otherwise =>
+      server-error("invalid listener %=; it must be a string or a <tls-listener>", listener);
+  end
+end function;
 
 // Parse "host:port". An IPv6 address must be in brackets, as in a URI.
 define function parse-listener
@@ -138,12 +155,13 @@ define function start-server (server :: <http-server>) => ()
     server.%state := #"running";
     server.%acceptors
       := map-as(<list>,
-                method (sock)
+                method (sock, listener)
+                  let context = instance?(listener, <tls-listener>) & listener.%context;
                   make(<thread>,
                        name: "HTTP acceptor",
-                       function: curry(accept-connections, server, sock))
+                       function: curry(accept-connections, server, context, sock))
                 end,
-                server.%sockets);
+                server.%sockets, server.%listeners);
   end;
 end function;
 
@@ -152,7 +170,7 @@ define function open-listeners (server :: <http-server>) => (sockets :: <sequenc
   let done? = #f;
   block ()
     for (listener in server.%listeners)
-      let (host, port) = parse-listener(listener);
+      let (host, port) = parse-listener(listener.listener-address);
       add!(sockets, make(<tcp-server-socket>, address: host, port: port));
     end;
     done? := #t;
@@ -236,9 +254,12 @@ define function close-connections
           if (force? | conn.%phase == #"idle")
             block ()
               // Shutting down only input lets a request that has just arrived be handled.
-              shutdown(conn.%socket, if (force?) #"both" else #"input" end);
+              // Use the descriptor, because with TLS the socket would say goodbye first, and that
+              // could take a while.
+              shutdown(conn.%socket.socket-descriptor, if (force?) #"both" else #"input" end);
             exception (<socket-error>)
-              #f                // The client has already closed it.
+              // The client has already closed it, or a worker is starting TLS. That has a timeout.
+              #f
             end;
           end;
         end;
@@ -263,12 +284,14 @@ define constant $accept-retry-delay :: <real> = 0.1d0;
 
 // The function of an acceptor thread.
 define function accept-connections
-    (server :: <http-server>, listener :: <tcp-server-socket>) => ()
+    (server :: <http-server>, tls-context :: false-or(<tls-server-context>),
+     listener :: <tcp-server-socket>)
+ => ()
   while (~server.%stopping?)
     if (wait-for-capacity(server))
       block ()
         let (sock, address) = accept(listener, timeout: $accept-timeout);
-        add-connection(server, sock, as(<byte-string>, address.address-string));
+        add-connection(server, sock, as(<byte-string>, address.address-string), tls-context);
       exception (<socket-timeout-error>)
         #f
       exception (err :: <error>)
@@ -295,12 +318,13 @@ define function wait-for-capacity (server :: <http-server>) => (capacity? :: <bo
 end function;
 
 define function add-connection
-    (server :: <http-server>, sock :: <client-socket>, client-address :: <byte-string>) => ()
-  let fd = sock.socket-descriptor;
+    (server :: <http-server>, sock :: <client-socket>, client-address :: <byte-string>,
+     tls-context :: false-or(<tls-server-context>))
+ => ()
   let conn = make(<connection>, server: server, socket: sock, client-address: client-address,
-                  shard-number: fd);
+                  tls-context: tls-context, shard-number: sock.socket-descriptor);
   with-lock (server.%lock)
-    server.%connections[fd] := conn;
+    server.%connections[conn] := conn;
   end;
   let done? = #f;
   block ()
@@ -344,11 +368,10 @@ end function;
 
 define function close-connection (conn :: <connection>) => ()
   let server = conn.%server;
-  let sock = conn.%socket;
+  // stop-server uses the descriptor, so don't close it meanwhile.
   with-lock (server.%lock)
-    // Remove it first, because the descriptor can be used again as soon as it's closed.
-    remove-key!(server.%connections, sock.socket-descriptor);
-    close-quietly(sock);
+    remove-key!(server.%connections, conn);
+    close-quietly(conn.%socket);
   end;
   release-all(server.%changed);
 end function;

@@ -5,11 +5,14 @@ define library headlong-app-test-suite
   use http-client;
   use http-server;
   use http-shared;
+  use http-test-certificates;
   use io;
   use logging;
+  use sockets;
   use strings;
   use system;
   use testworks;
+  use tls-sockets;
 
   use headlong-app;
 end library;
@@ -25,19 +28,22 @@ define module headlong-app-test-suite
     import: { http-server-ports };
   use http-shared,
     import: { $status-not-found, $status-ok };
+  use http-test-certificates;
   use locators,
-    import: { <file-locator>, locator-directory, merge-locators };
+    import: { <file-locator>, file-locator, locator-directory, merge-locators };
   use logging,
     import: { $info-level, $warn-level };
+  use sockets;
   use standard-io,
     import: { *standard-error*, *standard-output* };
   use streams,
-    import: { <byte-string-stream>, stream-contents, write };
+    import: { <byte-string-stream>, force-output, read-to-end, stream-contents, write };
   use strings,
-    import: { find-substring, starts-with? };
+    import: { ends-with?, find-substring, starts-with? };
   use testworks;
   use threads,
     import: { dynamic-bind };
+  use tls-sockets;
 
   use headlong-app;
   use headlong-app-internals;
