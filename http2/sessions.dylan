@@ -405,7 +405,7 @@ define function wait-for-change
                   | (stream.%changed := make(<notification>, lock: session.%lock));
   session.%waiting := pair(stream, session.%waiting);
   if (remaining)
-    wait-for(changed, timeout: remaining / 1000.0d0);
+    wait-with-timeout(changed, remaining / 1000.0d0);
   else
     wait-for(changed);
   end;

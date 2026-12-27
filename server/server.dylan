@@ -272,7 +272,7 @@ define function close-connections
           return-idle-connections(server.%poller);
         end;
         // Look again soon, because a connection may have just become idle.
-        wait-for(server.%changed, timeout: min(remaining, 100) / 1000.0d0);
+        wait-with-timeout(server.%changed, min(remaining, 100) / 1000.0d0);
         loop()
       end
     end iterate
@@ -319,7 +319,7 @@ define function wait-for-capacity (server :: <http-server>) => (capacity? :: <bo
   with-lock (server.%lock)
     capacity?()
       | begin
-          wait-for(server.%changed, timeout: $accept-timeout);
+          wait-with-timeout(server.%changed, $accept-timeout);
           capacity?()
         end
   end

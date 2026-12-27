@@ -980,3 +980,16 @@ Errors
    correctly. The connection can still be used.
 
    :superclasses: :class:`<http-error>`
+
+Threads
+-------
+
+.. function:: wait-with-timeout
+
+   Like ``wait-for`` with a timeout, but may also return early, so call it in a loop that looks at what the
+   thread is waiting for. In Open Dylan 2026.2 ``wait-for`` itself occasionally signals an error when it has
+   a timeout.
+
+   :signature: wait-with-timeout *notification* *timeout* => ()
+   :parameter notification: A ``<notification>``. The thread must hold its lock.
+   :parameter timeout: How long to wait, in seconds.

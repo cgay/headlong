@@ -211,7 +211,7 @@ define function reserve-connection
                      format-arguments: list(client.%maximum-connections, origin)));
         end;
         if (remaining)
-          wait-for(client.%changed, timeout: remaining / 1000.0d0);
+          wait-with-timeout(client.%changed, remaining / 1000.0d0);
         else
           wait-for(client.%changed);
         end;
