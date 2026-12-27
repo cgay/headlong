@@ -50,7 +50,7 @@ Servers
      faster if there is little to do. But if a handler is slow, for example because it waits for a
      database, the server doesn't notice anything else on the same connection until it has finished,
      including other requests. Up to 8 threads do this, in addition to the workers. Waiting for the
-     client to receive a response isn't a problem.
+     client to receive a response isn't a problem. See :ref:`http2-direct`.
    :keyword idle-timeout: How long to keep a connection open when there is no request. The default
      is 60 seconds.
    :keyword head-timeout: How long the client may take to send the whole head of a request, once
@@ -98,6 +98,7 @@ Servers
    connection. No more than a quarter of the workers handle requests from the same connection at any time,
    so that others get a turn. The rest of its requests wait. A connection may have 100 open requests, and
    is closed only when it has had none for as long as ``idle-timeout``. HTTP/2 is available only with TLS.
+   See :doc:`using-http2` for when to use it.
 
 .. function:: http-server-ports
 

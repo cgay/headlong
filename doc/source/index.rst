@@ -10,6 +10,7 @@ HTTP/2, with TLS only.
 
    http-server
    http-client
+   using-http2
    http-shared
    http2
    conformance

@@ -56,7 +56,8 @@ a context of its own:
 
 HTTP/2 is used for an ``https`` URL if the server supports it, and otherwise HTTP/1.1. Requests that are
 made at the same time then share one connection. For a client with a context of its own that must be
-allowed by the context, with ``protocols: #("h2", "http/1.1")``.
+allowed by the context, with ``protocols: #("h2", "http/1.1")``. See :doc:`using-http2` for when HTTP/1.1
+is better.
 
 The constants for status codes, such as ``$status-ok``, are in
 the :doc:`http-shared`. This library also exports ``<parameters>``, ``add-parameter`` and
