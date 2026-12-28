@@ -23,6 +23,14 @@ deft build testworks-run
 tools/run-tests.sh
 ```
 
+The TOML project has [conformance tests](https://github.com/toml-lang/toml-test) for parsers. To
+run them, given a copy:
+
+```shell
+deft build toml-decoder
+tools/run-toml-test.py path/to/toml-test
+```
+
 To build the documentation, which needs Sphinx and the `furo` theme:
 
 ```shell
