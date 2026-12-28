@@ -162,16 +162,11 @@ define constant $redirect-statuses :: <list>
 define constant $reserved-headers :: <simple-object-vector>
   = vector("Connection", "Content-Length", "Transfer-Encoding");
 
-// Without this check, an application that puts data from a request in a header field could let
-// the client add other fields, or a whole response.
 define function check-header (name :: <byte-string>, value :: <byte-string>) => ()
-  if (empty?(name) | ~every?(token-character?, name))
+  if (~valid-header-name?(name))
     server-error("invalid header field name: %=", name);
   end;
-  if (any?(method (char)
-             (char < ' ' & char ~== '\t') | char == '\<7f>'
-           end,
-           value))
+  if (~valid-header-value?(value))
     server-error("the value of the %s header field contains a control character: %=",
                  name, value);
   end;
@@ -299,7 +294,7 @@ end method;
 // for when there may be more to come.
 define function send-buffered (response :: <response>) => ()
   let output = response.%output;
-  output.%count := 0;
+  output.byte-buffer-count := 0;
   if (response.%mode == #"buffered")
     let mode = case
                  ~body-allowed?(response) => #"no-body";
@@ -340,9 +335,9 @@ end function;
 
 define function send-output (response :: <response>) => ()
   let output = response.%output;
-  if (output.%count > 0)
+  if (output.byte-buffer-count > 0)
     response.%started? := #t;
-    send-all(response.%connection, output.%bytes, 0, output.%count);
+    send-all(response.%connection, output.byte-buffer-bytes, 0, output.byte-buffer-count);
   end;
 end function;
 
@@ -352,7 +347,7 @@ define function finish-response (response :: <response>) => ()
   let output = response.%output;
   if (mode ~== #"complete")
     check-content-length(response);
-    output.%count := 0;
+    output.byte-buffer-count := 0;
     if (mode == #"buffered")
       let count = response.%body-count;
       put-head(response, mode, response.%content-length | count);
@@ -393,7 +388,7 @@ define function send-response
   check-bounds(body, bpos, epos);
   let output = response.%output;
   let nbytes = epos - bpos;
-  output.%count := 0;
+  output.byte-buffer-count := 0;
   put-head(response, #"buffered", nbytes);
   response.%mode := #"complete";
   if (~body-allowed?(response))

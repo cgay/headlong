@@ -162,6 +162,15 @@ Header fields
    is a separate field, even if another has the same name. Strings are made only when one of the
    functions below is called.
 
+.. function:: copy-header-fields
+
+   Returns a copy of some header fields that stays valid when the data they were parsed from is
+   overwritten.
+
+   :signature: copy-header-fields *fields* => *copy*
+   :parameter fields: An instance of :class:`<header-fields>`.
+   :value copy: A new instance of :class:`<header-fields>`.
+
 .. function:: header-value
 
    Returns the value of the field with a given name.
@@ -194,6 +203,24 @@ Header fields
      this name they are treated as one list.
    :parameter token: A :drm:`<byte-string>`. Case is ignored.
    :value found?: A :drm:`<boolean>`.
+
+.. function:: valid-header-name?
+
+   Returns whether a string can be the name of a header field.
+
+   :signature: valid-header-name? *name* => *valid?*
+   :parameter name: A :drm:`<byte-string>`.
+   :value valid?: A :drm:`<boolean>`.
+
+.. function:: valid-header-value?
+
+   Returns whether a string can be the value of a header field, which means that it has no control
+   character except tab. The value of a field must be checked before it is sent, because a line end
+   in it could be used to add other fields, or a whole message.
+
+   :signature: valid-header-value? *value* => *valid?*
+   :parameter value: A :drm:`<byte-string>`.
+   :value valid?: A :drm:`<boolean>`.
 
 .. function:: find-header-field
 
@@ -338,6 +365,14 @@ Limits
      ignored. The default is 16384.
    :keyword body-bytes: The length of a body, after decoding any chunks. The default is :drm:`#f`,
      which means there is no limit.
+
+.. function:: http-limits-body-bytes
+
+   Returns the limit on the length of a body.
+
+   :signature: http-limits-body-bytes *limits* => *nbytes*
+   :parameter limits: An instance of :class:`<http-limits>`.
+   :value nbytes: An :drm:`<integer>`, or :drm:`#f` if there is no limit.
 
 Header field values
 -------------------
@@ -536,6 +571,14 @@ Cookies
 Forms
 -----
 
+.. function:: format-urlencoded-form
+
+   Returns a query, or a body of type ``application/x-www-form-urlencoded``.
+
+   :signature: format-urlencoded-form *parameters* => *string*
+   :parameter parameters: An instance of :class:`<parameters>`.
+   :value string: A :drm:`<byte-string>`, such as ``"a=1&b=x%20y"``.
+
 .. function:: parse-urlencoded-form
 
    Parses a query, or a body of type ``application/x-www-form-urlencoded``.
@@ -608,6 +651,78 @@ Forms
    :signature: form-part-content-type *part* => *content-type*
    :parameter part: An instance of :class:`<form-part>`.
    :value content-type: A :drm:`<byte-string>`. It is ``"text/plain"`` if the part doesn't say.
+
+Assembling messages
+-------------------
+
+.. class:: <byte-buffer>
+   :sealed:
+
+   A vector of bytes that grows as needed. Reusing one for many messages avoids allocating memory
+   for each.
+
+   :superclasses: :drm:`<object>`
+
+.. function:: byte-buffer-bytes
+
+   Returns the vector that has the contents of a buffer. It is replaced when the buffer grows.
+
+   :signature: byte-buffer-bytes *buffer* => *bytes*
+   :parameter buffer: An instance of :class:`<byte-buffer>`.
+   :value bytes: A ``<byte-vector>``. Only the first :func:`byte-buffer-count` elements are
+     meaningful.
+
+.. function:: byte-buffer-count
+
+   Returns the number of bytes in a buffer.
+
+   :signature: byte-buffer-count *buffer* => *count*
+   :parameter buffer: An instance of :class:`<byte-buffer>`.
+   :value count: An :drm:`<integer>`.
+
+.. function:: byte-buffer-count-setter
+
+   Discards what is at the end of a buffer, or all of it, by setting the number of bytes.
+
+   :signature: byte-buffer-count-setter *count* *buffer* => *count*
+   :parameter count: An :drm:`<integer>` that isn't larger than the present number.
+   :parameter buffer: An instance of :class:`<byte-buffer>`.
+   :value count: The same as the argument.
+
+.. function:: byte-buffer-string
+
+   Returns the contents of a buffer.
+
+   :signature: byte-buffer-string *buffer* => *string*
+   :parameter buffer: An instance of :class:`<byte-buffer>`.
+   :value string: A new :drm:`<byte-string>`.
+
+.. function:: put-bytes
+
+   Adds part of a sequence of bytes to a buffer.
+
+   :signature: put-bytes *buffer* *bytes* *bpos* *epos* => ()
+   :parameter buffer: An instance of :class:`<byte-buffer>`.
+   :parameter bytes: A ``<byte-vector>``, a :drm:`<byte-string>` or a ``<buffer>``.
+   :parameter bpos: The index of the first byte to add.
+   :parameter epos: The index after the last byte to add.
+
+.. function:: put-string
+
+   Adds a string to a buffer.
+
+   :signature: put-string *buffer* *string* => ()
+   :parameter buffer: An instance of :class:`<byte-buffer>`.
+   :parameter string: A :drm:`<byte-string>`.
+
+.. function:: put-integer
+
+   Adds the digits of an integer to a buffer.
+
+   :signature: put-integer *buffer* *n* *radix* => ()
+   :parameter buffer: An instance of :class:`<byte-buffer>`.
+   :parameter n: An :drm:`<integer>` that isn't negative.
+   :parameter radix: 10 or 16, for example. Letters are in lowercase.
 
 Status codes
 ------------

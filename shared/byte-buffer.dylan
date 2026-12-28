@@ -1,12 +1,32 @@
-Module: http-server-internals
-Synopsis: Where a response is assembled before it's sent
+Module: http-shared-internals
+Synopsis: Where a message is assembled before it's sent
 
 
-// A vector of bytes that grows as needed. Each connection reuses one for all its responses.
+// A vector of bytes that grows as needed. Each connection reuses one for all its messages.
 define sealed class <byte-buffer> (<object>)
   slot %bytes :: <byte-vector> = make(<byte-vector>, size: 1024, fill: 0);
   slot %count :: <integer> = 0;
 end class;
+
+define inline function byte-buffer-bytes
+    (buffer :: <byte-buffer>) => (bytes :: <byte-vector>)
+  buffer.%bytes
+end function;
+
+define inline function byte-buffer-count
+    (buffer :: <byte-buffer>) => (count :: <integer>)
+  buffer.%count
+end function;
+
+define inline function byte-buffer-count-setter
+    (count :: <integer>, buffer :: <byte-buffer>) => (count :: <integer>)
+  buffer.%count := count
+end function;
+
+define function byte-buffer-string
+    (buffer :: <byte-buffer>) => (string :: <byte-string>)
+  copy-to-string(buffer.%bytes, 0, buffer.%count)
+end function;
 
 define function ensure-space (buffer :: <byte-buffer>, nbytes :: <integer>) => ()
   let old = buffer.%bytes;

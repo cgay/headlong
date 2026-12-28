@@ -28,6 +28,11 @@ define sealed class <http-limits> (<object>)
     init-keyword: body-bytes:;
 end class;
 
+define function http-limits-body-bytes
+    (limits :: <http-limits>) => (nbytes :: <limit?>)
+  limits.%body-bytes
+end function;
+
 define constant $default-limits :: <http-limits> = make(<http-limits>);
 
 define function check-body-size

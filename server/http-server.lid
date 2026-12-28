@@ -3,7 +3,6 @@ Target-type: dll
 Files: library
        clock
        errors
-       byte-buffer
        request
        response
        access-log

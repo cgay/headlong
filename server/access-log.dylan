@@ -122,7 +122,7 @@ define function write-shards
   let any? = #f;
   for (shard :: <log-shard> in log.%shards)
     let discarded-count = 0;
-    spare.%count := 0;
+    spare.byte-buffer-count := 0;
     let entries = with-lock (shard.%lock)
                     let entries = shard.%entries;
                     shard.%entries := spare;
@@ -135,9 +135,9 @@ define function write-shards
       report("%d entries were discarded from the access log because it couldn't be written"
                " fast enough", discarded-count);
     end;
-    if (entries.%count > 0)
+    if (entries.byte-buffer-count > 0)
       any? := #t;
-      write(stream, buffer-string(entries));
+      write(stream, byte-buffer-string(entries));
     end;
   end;
   if (any?)
@@ -150,10 +150,10 @@ define function add-log-entry
     (shard :: <log-shard>, entry :: <byte-buffer>) => ()
   with-lock (shard.%lock)
     let entries = shard.%entries;
-    if (entries.%count + entry.%count > $shard-byte-limit)
+    if (entries.byte-buffer-count + entry.byte-buffer-count > $shard-byte-limit)
       shard.%discarded-count := shard.%discarded-count + 1;
     else
-      put-bytes(entries, entry.%bytes, 0, entry.%count);
+      put-bytes(entries, entry.byte-buffer-bytes, 0, entry.byte-buffer-count);
     end;
   end;
 end function;
@@ -166,7 +166,7 @@ define function log-request (conn :: <connection>) => ()
     request.%logged? := #t;
     // Whatever was in the output buffer has been sent, so it can be used for this.
     let entry = conn.%response.%output;
-    entry.%count := 0;
+    entry.byte-buffer-count := 0;
     put-log-entry(entry, log.%format, request, conn.%response);
     let shards = log.%shards;
     add-log-entry(shards[modulo(conn.%shard-number, shards.size)], entry);
