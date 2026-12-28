@@ -23,6 +23,8 @@ An HTTP server library.
 The constants for status codes, such as ``$status-not-found``, and functions for parsing
 the values of header fields, are in the :doc:`http-shared`.
 
+For how the library works inside, see :doc:`http-server-architecture`.
+
 Servers
 -------
 
@@ -261,7 +263,7 @@ could never be told apart, adding the second is an error.
    :value host: An instance of :class:`<virtual-host>`, which has no routes yet.
 
    A request to one of these hosts uses only the routes of the virtual host. All others
-   use those of the server.
+   use those of the server. See :ref:`virtual-hosts` for more about this.
 
 Resources
 ---------
