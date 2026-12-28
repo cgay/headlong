@@ -21,11 +21,11 @@ Parsing
    Parses a TOML document.
 
    :signature: parse-toml *source* => *table* *positions*
-   :parameter source: A :drm:`<byte-string>`, or a ``<stream>`` of bytes or characters, which is read to
-     its end. The text must be encoded in UTF-8.
+   :parameter source: A :drm:`<byte-string>`, or a ``<stream>`` of bytes or characters,
+     which is read to its end. The text must be encoded in UTF-8.
    :value table: A :drm:`<string-table>`.
-   :value positions: An instance of :class:`<toml-positions>`, for use in messages about errors in what
-     the document says.
+   :value positions: An instance of :class:`<toml-positions>`, for use in messages about
+     errors in what the document says.
 
    Signals :class:`<toml-error>` if the document is invalid.
 
@@ -37,17 +37,19 @@ Parsing
       * - TOML
         - Dylan
       * - String
-        - :drm:`<byte-string>`, encoded in UTF-8. Line ends in multi-line strings become LF.
+        - :drm:`<byte-string>`, encoded in UTF-8. Line ends in multi-line strings become
+          LF.
       * - Integer
-        - :drm:`<integer>`. A number that doesn't fit is an error, and not all 64-bit numbers do.
+        - :drm:`<integer>`. A number that doesn't fit is an error, and not all 64-bit
+          numbers do.
       * - Float
-        - :drm:`<double-float>`, the nearest to the number in the document. A number that is too large
-          is an error.
+        - :drm:`<double-float>`, the nearest to the number in the document. A number that
+          is too large is an error.
       * - Boolean
         - :drm:`<boolean>`
       * - Offset date-time
-        - ``<time>``, from the ``time`` library. The offset isn't kept. Digits after the microseconds
-          are ignored.
+        - ``<time>``, from the ``time`` library. The offset isn't kept. Digits after the
+          microseconds are ignored.
       * - Local date-time
         - :class:`<local-date-time>`
       * - Local date
@@ -80,7 +82,8 @@ Parsing
 
    :signature: toml-error-column *error* => *column*
    :parameter error: An instance of :class:`<toml-error>`.
-   :value column: An :drm:`<integer>`, which counts characters, not bytes. The first is 1.
+   :value column: An :drm:`<integer>`, which counts characters, not bytes. The first
+     is 1.
 
 .. class:: <toml-positions>
    :sealed:
@@ -104,8 +107,8 @@ Parsing
 Dates and times
 ---------------
 
-These represent dates and times without a time zone. They can be compared with :drm:`=`, and ``%s``
-in a format string shows them as in TOML.
+These represent dates and times without a time zone. They can be compared with :drm:`=`,
+and ``%s`` in a format string shows them as in TOML.
 
 .. class:: <local-date>
    :sealed:

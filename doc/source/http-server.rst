@@ -20,8 +20,8 @@ An HTTP server library.
    start-server(server);
    wait-for-server(server);
 
-The constants for status codes, such as ``$status-not-found``, and functions for parsing the values
-of header fields, are in the :doc:`http-shared`.
+The constants for status codes, such as ``$status-not-found``, and functions for parsing
+the values of header fields, are in the :doc:`http-shared`.
 
 Servers
 -------
@@ -31,40 +31,43 @@ Servers
 
    :superclasses: :class:`<router>`
 
-   :keyword required listeners: A :drm:`<sequence>` of addresses on which to accept connections. Each
-     is a string with a host and port, such as ``"127.0.0.1:8080"``, ``"0.0.0.0:80"`` or
-     ``"[::1]:8080"``, or an instance of :class:`<tls-listener>`. If the port is 0 the operating
-     system chooses one, which :func:`http-server-ports` returns.
+   :keyword required listeners: A :drm:`<sequence>` of addresses on which to accept
+     connections. Each is a string with a host and port, such as ``"127.0.0.1:8080"``,
+     ``"0.0.0.0:80"`` or ``"[::1]:8080"``, or an instance of :class:`<tls-listener>`. If
+     the port is 0 the operating system chooses one, which :func:`http-server-ports`
+     returns.
    :keyword limits: An instance of ``<http-limits>``, from the :doc:`http-shared`. A request that
      exceeds a limit gets an error response.
    :keyword maximum-connections: The number of connections that may be open at once. Others wait
      until one is closed. The default is 1000.
-   :keyword workers: The number of threads that handle requests, at most. They are started when they
-     are needed. A request uses one from when all of its head has arrived until the end of the
-     response, so slow handlers, large request bodies and clients that are slow to receive all keep
-     workers busy. When none is free, requests wait. Idle connections don't use a worker. The
-     default is 100.
-   :keyword http2-direct?: Whether the threads that read HTTP/2 connections may call handlers. The default
-     is :drm:`#f`, which means that they give every request to a worker. With :drm:`#t` they call the
-     handler themselves if the connection has no other requests and the request has no body, which is
-     faster if there is little to do. But if a handler is slow, for example because it waits for a
-     database, the server doesn't notice anything else on the same connection until it has finished,
-     including other requests. Up to 8 threads do this, in addition to the workers. Waiting for the
-     client to receive a response isn't a problem. See :ref:`http2-direct`.
+   :keyword workers: The number of threads that handle requests, at most. They are
+     started when they are needed. A request uses one from when all of its head has
+     arrived until the end of the response, so slow handlers, large request bodies and
+     clients that are slow to receive all keep workers busy. When none is free, requests
+     wait. Idle connections don't use a worker. The default is 100.
+   :keyword http2-direct?: Whether the threads that read HTTP/2 connections may call
+     handlers. The default is :drm:`#f`, which means that they give every request to a
+     worker. With :drm:`#t` they call the handler themselves if the connection has no
+     other requests and the request has no body, which is faster if there is little to
+     do. But if a handler is slow, for example because it waits for a database, the
+     server doesn't notice anything else on the same connection until it has finished,
+     including other requests. Up to 8 threads do this, in addition to the workers.
+     Waiting for the client to receive a response isn't a problem. See
+     :ref:`http2-direct`.
    :keyword idle-timeout: How long to keep a connection open when there is no request. The default
      is 60 seconds.
-   :keyword head-timeout: How long the client may take to send the whole head of a request, once
-     it has started. If it takes longer it gets a 408 response. This is also how long it may take to
-     start TLS. The default is 30 seconds.
+   :keyword head-timeout: How long the client may take to send the whole head of a
+     request, once it has started. If it takes longer it gets a 408 response. This is
+     also how long it may take to start TLS. The default is 30 seconds.
    :keyword body-timeout: How long to wait each time the handler needs more of the request body.
      The default is 30 seconds.
    :keyword response-timeout: How long to wait for the client to receive each part of a response,
      of up to 256 KB. The default is 30 seconds.
-   :keyword access-log: An instance of :class:`<access-log>`, or :drm:`#f`, the default, not to log
-     requests.
-   :keyword log: An instance of ``<log>``, from the ``logging`` library in Open Dylan, to which to
-     write messages about errors. The default is the value of ``*log*`` when the server is made,
-     which normally writes to standard error.
+   :keyword access-log: An instance of :class:`<access-log>`, or :drm:`#f`, the default,
+     not to log requests.
+   :keyword log: An instance of ``<log>``, from the ``logging`` library in Open Dylan, to
+     which to write messages about errors. The default is the value of ``*log*`` when the
+     server is made, which normally writes to standard error.
 
    Timeouts are in seconds, and may be any positive :drm:`<real>`, or :drm:`#f` to wait forever.
 
@@ -75,12 +78,14 @@ Servers
 
    An address on which a server accepts connections that use TLS, for ``https`` URLs.
 
-   :keyword required address: A :drm:`<string>` with the host and port. The usual port is 443.
-   :keyword required context: An instance of ``<tls-server-context>``, from the ``tls-sockets``
-     library, which has the certificate. Its ``protocols:`` should be ``#("h2", "http/1.1")``, or
-     ``#("http/1.1")`` not to allow HTTP/2, which is also the case without ``protocols:``. For a server
-     with several certificates, use ``add-server-name`` from the same library, and give all the contexts
-     the same protocols.
+   :keyword required address: A :drm:`<string>` with the host and port. The usual port
+     is 443.
+   :keyword required context: An instance of ``<tls-server-context>``, from the
+     ``tls-sockets`` library, which has the certificate. Its ``protocols:`` should be
+     ``#("h2", "http/1.1")``, or ``#("http/1.1")`` not to allow HTTP/2, which is also the
+     case without ``protocols:``. For a server with several certificates, use
+     ``add-server-name`` from the same library, and give all the contexts the same
+     protocols.
 
    For example, to serve the same things with and without TLS:
 
@@ -94,11 +99,12 @@ Servers
 
    The server doesn't close the context.
 
-   Handlers work in the same way with HTTP/2, in which a client can send many requests at once on one
-   connection. No more than a quarter of the workers handle requests from the same connection at any time,
-   so that others get a turn. The rest of its requests wait. A connection may have 100 open requests, and
-   is closed only when it has had none for as long as ``idle-timeout``. HTTP/2 is available only with TLS.
-   See :doc:`using-http2` for when to use it.
+   Handlers work in the same way with HTTP/2, in which a client can send many requests at
+   once on one connection. No more than a quarter of the workers handle requests from the
+   same connection at any time, so that others get a turn. The rest of its requests wait.
+   A connection may have 100 open requests, and is closed only when it has had none for
+   as long as ``idle-timeout``. HTTP/2 is available only with TLS. See :doc:`using-http2`
+   for when to use it.
 
 .. function:: http-server-ports
 
@@ -149,11 +155,11 @@ Servers
 Routes
 ------
 
-A route says which handler to use for requests to some path. A handler is either a function or a
-:class:`<resource>`.
+A route says which handler to use for requests to some path. A handler is either a
+function or a :class:`<resource>`.
 
-The path of a route is made up of segments, each after a slash. A segment that is a name in braces is
-a *path variable*:
+The path of a route is made up of segments, each after a slash. A segment that is a name
+in braces is a *path variable*:
 
 ============  ==================================================  ==================================
 Segment       Matches                                             Value
@@ -164,14 +170,14 @@ Segment       Matches                                             Value
 ``{name+}``   At least one segment                                A sequence of strings
 ============  ==================================================  ==================================
 
-The last three are allowed only at the end. The value is passed to the handler as a keyword argument,
-with any ``%`` escapes decoded. Escapes are decoded after the path is split into segments, so a value
-can contain a slash.
+The last three are allowed only at the end. The value is passed to the handler as a
+keyword argument, with any ``%`` escapes decoded. Escapes are decoded after the path is
+split into segments, so a value can contain a slash.
 
-A literal segment takes precedence over a variable, and the order in which routes are added doesn't
-matter. For example, with routes for ``/user/{id}`` and ``/user/new``, a request for ``/user/new``
-always uses the second. If two routes with the same method could never be told apart, adding the
-second is an error.
+A literal segment takes precedence over a variable, and the order in which routes are
+added doesn't matter. For example, with routes for ``/user/{id}`` and ``/user/new``, a
+request for ``/user/new`` always uses the second. If two routes with the same method
+could never be told apart, adding the second is an error.
 
 ``/a`` and ``/a/`` are different paths, but ``/a/{b?}`` and ``/a/{b*}`` match both.
 
@@ -180,36 +186,36 @@ second is an error.
    Adds a handler for requests to some path.
 
    :signature: add-route *router* *path* *handler* #key *methods* *name* => ()
-   :parameter router: An instance of :class:`<router>`: a server that has not been started, or one
-     of its virtual hosts.
+   :parameter router: An instance of :class:`<router>`: a server that has not been
+     started, or one of its virtual hosts.
    :parameter path: A :drm:`<byte-string>` that starts with a slash.
-   :parameter handler: A :drm:`<function>` or a :class:`<resource>`. A function is called with a
-     :class:`<request>`, a :class:`<response>`, and a keyword argument for each path variable. Its
-     values are ignored.
-   :parameter #key methods: A :drm:`<sequence>` of the request methods for which to use a function,
-     as strings. The default is ``#("GET")``. Not allowed for a resource, which determines this
-     itself.
-   :parameter #key name: A :drm:`<byte-string>` with which to refer to the route in calls to
-     :func:`route-url`.
+   :parameter handler: A :drm:`<function>` or a :class:`<resource>`. A function is called
+     with a :class:`<request>`, a :class:`<response>`, and a keyword argument for each
+     path variable. Its values are ignored.
+   :parameter #key methods: A :drm:`<sequence>` of the request methods for which to use a
+     function, as strings. The default is ``#("GET")``. Not allowed for a resource, which
+     determines this itself.
+   :parameter #key name: A :drm:`<byte-string>` with which to refer to the route in calls
+     to :func:`route-url`.
 
-   Signals :class:`<http-server-error>` if the path is invalid, there is already a route for the same
-   path and method, or the handler doesn't accept the arguments.
+   Signals :class:`<http-server-error>` if the path is invalid, there is already a route
+   for the same path and method, or the handler doesn't accept the arguments.
 
    Some requests are answered without a handler:
 
-   * If there is no route for the path, the response has status code 404. If there is one but not for
-     the method, it has status code 405 and an ``Allow`` field.
-   * A ``HEAD`` request is handled by the handler for ``GET`` if there isn't one for ``HEAD``. The
-     server leaves out the body of the response.
-   * An ``OPTIONS`` request gets a list of the methods in an ``Allow`` field, if there isn't a
-     handler for ``OPTIONS``.
-   * If the path has an invalid ``%`` escape, or a ``QUERY`` request has no ``Content-Type``, the
-     response has status code 400.
+   * If there is no route for the path, the response has status code 404. If there is one
+     but not for the method, it has status code 405 and an ``Allow`` field.
+   * A ``HEAD`` request is handled by the handler for ``GET`` if there isn't one for
+     ``HEAD``. The server leaves out the body of the response.
+   * An ``OPTIONS`` request gets a list of the methods in an ``Allow`` field, if there
+     isn't a handler for ``OPTIONS``.
+   * If the path has an invalid ``%`` escape, or a ``QUERY`` request has no
+     ``Content-Type``, the response has status code 400.
 
-   Handlers are called in many threads at the same time. If a handler signals an :drm:`<error>`
-   that it doesn't handle, other than :class:`<http-status-error>`, a message is logged and the
-   client gets a 500 response. If part of the response had already been sent the connection is closed
-   instead.
+   Handlers are called in many threads at the same time. If a handler signals an
+   :drm:`<error>` that it doesn't handle, other than :class:`<http-status-error>`, a
+   message is logged and the client gets a 500 response. If part of the response had
+   already been sent the connection is closed instead.
 
 .. function:: route-url
 
@@ -218,9 +224,9 @@ second is an error.
    :signature: route-url *router* *name* #rest *variables* => *url*
    :parameter router: The :class:`<router>` that has the route.
    :parameter name: The name that was given to :func:`add-route`.
-   :parameter #rest variables: The values of the path variables, as keyword arguments. Each must be
-     a :drm:`<byte-string>` or an :drm:`<integer>` or, for a variable that matches several segments,
-     a sequence of them.
+   :parameter #rest variables: The values of the path variables, as keyword arguments.
+     Each must be a :drm:`<byte-string>` or an :drm:`<integer>` or, for a variable that
+     matches several segments, a sequence of them.
    :value url: A :drm:`<byte-string>`. Characters are escaped where necessary.
 
    .. code-block:: dylan
@@ -254,8 +260,8 @@ second is an error.
      "www.example.com")``. Case is ignored, and the port must not be included.
    :value host: An instance of :class:`<virtual-host>`, which has no routes yet.
 
-   A request to one of these hosts uses only the routes of the virtual host. All others use those of
-   the server.
+   A request to one of these hosts uses only the routes of the virtual host. All others
+   use those of the server.
 
 Resources
 ---------
@@ -264,8 +270,8 @@ Resources
    :open:
    :abstract:
 
-   An object that handles requests. Define a subclass, and a method on one of the functions below for
-   each request method that it supports.
+   An object that handles requests. Define a subclass, and a method on one of the
+   functions below for each request method that it supports.
 
    :superclasses: :drm:`<object>`
 
@@ -306,8 +312,8 @@ Resources
    :parameter response: An instance of :class:`<response>`.
    :parameter #key: The path variables.
 
-   This is needed only if the response to ``GET`` without its body wouldn't be right, or would take
-   too long to make.
+   This is needed only if the response to ``GET`` without its body wouldn't be right, or
+   would take too long to make.
 
 .. generic-function:: respond-to-post
    :open:
@@ -364,8 +370,8 @@ Resources
    :parameter response: An instance of :class:`<response>`.
    :parameter #key: The path variables.
 
-   The request always has a ``Content-Type`` field. The handler must reject a type that it doesn't
-   support, or a body that doesn't match the type.
+   The request always has a ``Content-Type`` field. The handler must reject a type that
+   it doesn't support, or a body that doesn't match the type.
 
 .. generic-function:: respond-to-options
    :open:
@@ -443,8 +449,8 @@ Requests
 
    :signature: request-host *request* => *host*
    :parameter request: An instance of :class:`<request>`.
-   :value host: A :drm:`<byte-string>` in lowercase, without a port, such as ``"example.com"`` or
-     ``"[::1]"``. It is :drm:`#f` if the request doesn't say.
+   :value host: A :drm:`<byte-string>` in lowercase, without a port, such as
+     ``"example.com"`` or ``"[::1]"``. It is :drm:`#f` if the request doesn't say.
 
 .. function:: request-secure?
 
@@ -452,12 +458,13 @@ Requests
 
    :signature: request-secure? *request* => *secure?*
    :parameter request: An instance of :class:`<request>`.
-   :value secure?: A :drm:`<boolean>`. If there is a proxy in front of the server, this is about the
-     connection from the proxy.
+   :value secure?: A :drm:`<boolean>`. If there is a proxy in front of the server, this
+     is about the connection from the proxy.
 
 .. function:: request-client-address
 
-   Returns the IP address from which a request was sent. If there is a proxy it is that of the proxy.
+   Returns the IP address from which a request was sent. If there is a proxy it is that
+   of the proxy.
 
    :signature: request-client-address *request* => *address*
    :parameter request: An instance of :class:`<request>`.
@@ -469,7 +476,8 @@ Requests
 
    :signature: request-query-parameters *request* => *parameters*
    :parameter request: An instance of :class:`<request>`.
-   :value parameters: An instance of :class:`<parameters>`, which is empty if there is no query.
+   :value parameters: An instance of :class:`<parameters>`, which is empty if there is no
+     query.
 
    Signals :class:`<http-status-error>` if there is an invalid ``%`` escape.
 
@@ -480,7 +488,8 @@ Requests
 
 .. function:: request-cookies
 
-   Returns the names and values of the cookies in a request. The values are exactly as received.
+   Returns the names and values of the cookies in a request. The values are exactly as
+   received.
 
    :signature: request-cookies *request* => *cookies*
    :parameter request: An instance of :class:`<request>`.
@@ -543,9 +552,9 @@ Requests
 
 .. function:: http-status-error
 
-   Signals an :class:`<http-status-error>`. If a handler doesn't handle it, the client gets a response
-   with the status code and message, instead of anything the handler has already written. Nothing is
-   logged as an error.
+   Signals an :class:`<http-status-error>`. If a handler doesn't handle it, the client
+   gets a response with the status code and message, instead of anything the handler has
+   already written. Nothing is logged as an error.
 
    :signature: http-status-error *status* *format-string* #rest *format-arguments* => ()
    :parameter status: An :drm:`<integer>` from 400 to 599.
@@ -565,16 +574,19 @@ Forms
    Reads a form from the body of a request.
 
    :signature: request-form *request* #key *maximum-bytes* => *parameters* *files*
-   :parameter request: An instance of :class:`<request>`. None of the body can have been read.
-   :parameter #key maximum-bytes: A limit on the total size of the names and values, including
-     files, because they are all kept in memory. The default is 1 MB.
-   :value parameters: An instance of :class:`<parameters>`, with the fields that aren't files.
+   :parameter request: An instance of :class:`<request>`. None of the body can have been
+     read.
+   :parameter #key maximum-bytes: A limit on the total size of the names and values,
+     including files, because they are all kept in memory. The default is 1 MB.
+   :value parameters: An instance of :class:`<parameters>`, with the fields that aren't
+     files.
    :value files: A :drm:`<sequence>` of :class:`<form-file>`.
 
-   The type of the body can be ``application/x-www-form-urlencoded`` or ``multipart/form-data``. If
-   the body isn't a valid form this signals an error for which the client gets the right response:
-   ``$status-unsupported-media-type`` for any other type, ``$status-content-too-large`` if it exceeds
-   the limit, or ``$status-bad-request``.
+   The type of the body can be ``application/x-www-form-urlencoded`` or
+   ``multipart/form-data``. If the body isn't a valid form this signals an error for
+   which the client gets the right response: ``$status-unsupported-media-type`` for any
+   other type, ``$status-content-too-large`` if it exceeds the limit, or
+   ``$status-bad-request``.
 
 .. class:: <form-file>
    :sealed:
@@ -597,8 +609,9 @@ Forms
 
    :signature: form-file-filename *file* => *filename*
    :parameter file: An instance of :class:`<form-file>`.
-   :value filename: A :drm:`<byte-string>`, which may be empty. Don't use this as the name of a file
-     on the server, because the client can send anything, such as ``"../../etc/passwd"``.
+   :value filename: A :drm:`<byte-string>`, which may be empty. Don't use this as the
+     name of a file on the server, because the client can send anything, such as
+     ``"../../etc/passwd"``.
 
 .. function:: form-file-content-type
 
@@ -618,16 +631,18 @@ Forms
 
 .. function:: do-form-parts
 
-   Calls a function for each part of a ``multipart/form-data`` body, as it arrives. Use this instead
-   of :func:`request-form` for files that are too large to keep in memory.
+   Calls a function for each part of a ``multipart/form-data`` body, as it arrives. Use
+   this instead of :func:`request-form` for files that are too large to keep in memory.
 
    :signature: do-form-parts *function* *request* => ()
-   :parameter function: A :drm:`<function>` that is called with a :class:`<form-part>`, which is valid
-     only until it returns.
-   :parameter request: An instance of :class:`<request>`. None of the body can have been read.
+   :parameter function: A :drm:`<function>` that is called with a :class:`<form-part>`,
+     which is valid only until it returns.
+   :parameter request: An instance of :class:`<request>`. None of the body can have been
+     read.
 
-   Use ``read-body-bytes`` to read the contents of a part. There is no limit on its size, except for
-   the ``body-bytes`` limit of the server. Errors are signalled as for :func:`request-form`.
+   Use ``read-body-bytes`` to read the contents of a part. There is no limit on its size,
+   except for the ``body-bytes`` limit of the server. Errors are signalled as for
+   :func:`request-form`.
 
    .. code-block:: dylan
 
@@ -644,8 +659,8 @@ Forms
                     end,
                     request);
 
-This library also exports :class:`<form-part>` and its accessors, and :class:`<parameters>` and its
-functions, from the :doc:`http-shared`.
+This library also exports :class:`<form-part>` and its accessors, and
+:class:`<parameters>` and its functions, from the :doc:`http-shared`.
 
 Responses
 ---------
@@ -719,32 +734,35 @@ Responses
    :parameter name: A :drm:`<byte-string>`.
    :parameter value: A :drm:`<byte-string>`.
 
-   Signals :class:`<http-server-error>` in the same cases as :func:`response-header-setter`.
+   Signals :class:`<http-server-error>` in the same cases as
+   :func:`response-header-setter`.
 
 .. function:: add-response-cookie
 
    Adds a ``Set-Cookie`` field.
 
-   :signature: add-response-cookie *response* *name* *value* #key *path* *domain* *max-age* *expires* *secure?* *http-only?* *same-site* => ()
+   :signature: add-response-cookie *response* *name* *value* #key *path* *domain*
+     *max-age* *expires* *secure?* *http-only?* *same-site* => ()
    :parameter response: An instance of :class:`<response>`.
    :parameter name: A :drm:`<byte-string>`.
    :parameter value: A :drm:`<byte-string>`.
 
-   See :func:`format-cookie` in the :doc:`http-shared` for the other arguments. By default scripts
-   can't read the cookie, and it isn't sent with requests made by other sites except when the user
-   follows a link.
+   See :func:`format-cookie` in the :doc:`http-shared` for the other arguments. By
+   default scripts can't read the cookie, and it isn't sent with requests made by other
+   sites except when the user follows a link.
 
 .. function:: send-redirect
 
    Sends a response that tells the client to use a different URL.
 
    :signature: send-redirect *response* *url* #key *status* => ()
-   :parameter response: An instance of :class:`<response>`. Nothing can have been written to it.
-   :parameter url: A :drm:`<byte-string>`, which may be a whole URL or only a path. If any of it comes
-     from the request, check it first, so that nobody can make links to your server that lead
-     somewhere else.
-   :parameter #key status: The status code. The default is ``$status-found``. After handling a
-     ``POST`` request, use ``$status-see-other``.
+   :parameter response: An instance of :class:`<response>`. Nothing can have been written
+     to it.
+   :parameter url: A :drm:`<byte-string>`, which may be a whole URL or only a path. If
+     any of it comes from the request, check it first, so that nobody can make links to
+     your server that lead somewhere else.
+   :parameter #key status: The status code. The default is ``$status-found``. After
+     handling a ``POST`` request, use ``$status-see-other``.
 
 .. function:: send-response
 
@@ -765,30 +783,32 @@ Files
 .. class:: <static-files>
    :sealed:
 
-   Serves the files in a directory and its subdirectories. The path of the route must end with
-   ``{path*}``.
+   Serves the files in a directory and its subdirectories. The path of the route must end
+   with ``{path*}``.
 
    :superclasses: :class:`<resource>`
 
-   :keyword required directory: The directory, as a :drm:`<string>` or a ``<locator>``. It must
-     exist.
-   :keyword index-files: A :drm:`<sequence>` of names of files to look for if the path is that of a
-     directory. The first one that exists is served. The default is ``#("index.html")``.
-   :keyword listings?: Whether to respond with a list of the files if the path is that of a directory
-     with no index file. The default is :drm:`#f`, in which case the response has status code 404.
-   :keyword hidden-files?: Whether to serve files and directories whose names start with a dot. The
-     default is :drm:`#f`.
-   :keyword cache-control: The value of the ``Cache-Control`` field for every file, or :drm:`#f`, the
-     default, for none.
+   :keyword required directory: The directory, as a :drm:`<string>` or a ``<locator>``.
+     It must exist.
+   :keyword index-files: A :drm:`<sequence>` of names of files to look for if the path is
+     that of a directory. The first one that exists is served. The default is
+     ``#("index.html")``.
+   :keyword listings?: Whether to respond with a list of the files if the path is that of
+     a directory with no index file. The default is :drm:`#f`, in which case the response
+     has status code 404.
+   :keyword hidden-files?: Whether to serve files and directories whose names start with
+     a dot. The default is :drm:`#f`.
+   :keyword cache-control: The value of the ``Cache-Control`` field for every file, or
+     :drm:`#f`, the default, for none.
 
    .. code-block:: dylan
 
       add-route(server, "/static/{path*}",
                 make(<static-files>, directory: "/var/www", cache-control: "max-age=3600"));
 
-   A symbolic link is followed only if it leads to somewhere in the same directory. If the path of a
-   directory doesn't end with a slash, the client is redirected to the path that does. See also
-   :func:`send-file`, which sends the files.
+   A symbolic link is followed only if it leads to somewhere in the same directory. If
+   the path of a directory doesn't end with a slash, the client is redirected to the path
+   that does. See also :func:`send-file`, which sends the files.
 
 .. function:: send-file
 
@@ -796,20 +816,20 @@ Files
 
    :signature: send-file *request* *response* *file* #key *content-type* => ()
    :parameter request: An instance of :class:`<request>`.
-   :parameter response: An instance of :class:`<response>`. Nothing can have been written to it, but
-     header fields may have been set.
+   :parameter response: An instance of :class:`<response>`. Nothing can have been written
+     to it, but header fields may have been set.
    :parameter file: A :drm:`<string>` or a ``<locator>``.
-   :parameter #key content-type: A :drm:`<byte-string>`. The default depends on the extension of the
-     file name.
+   :parameter #key content-type: A :drm:`<byte-string>`. The default depends on the
+     extension of the file name.
 
-   Sets ``ETag``, ``Last-Modified`` and ``Accept-Ranges``, unless the handler has. If the method is
-   ``GET`` or ``HEAD``, the response is ``$status-not-modified`` if the client already has the current
-   version, or ``$status-precondition-failed`` if the request asks for some other version. For
-   ``GET`` only, the request may ask for one range of bytes. If it asks for more than one, the whole
-   file is sent.
+   Sets ``ETag``, ``Last-Modified`` and ``Accept-Ranges``, unless the handler has. If the
+   method is ``GET`` or ``HEAD``, the response is ``$status-not-modified`` if the client
+   already has the current version, or ``$status-precondition-failed`` if the request
+   asks for some other version. For ``GET`` only, the request may ask for one range of
+   bytes. If it asks for more than one, the whole file is sent.
 
-   Signals ``<file-system-error>`` if the file can't be read. This doesn't check the name in any way,
-   so don't use a name that comes from the request.
+   Signals ``<file-system-error>`` if the file can't be read. This doesn't check the name
+   in any way, so don't use a name that comes from the request.
 
 Logging
 -------
@@ -821,11 +841,11 @@ Logging
 
    :superclasses: :drm:`<object>`
 
-   :keyword file: The file to add to, as a :drm:`<string>` or a ``<locator>``. It is created if it
-     doesn't exist.
+   :keyword file: The file to add to, as a :drm:`<string>` or a ``<locator>``. It is
+     created if it doesn't exist.
    :keyword stream: A :drm:`<stream>` to write to instead. The server doesn't close it.
-   :keyword format: ``#"combined"``, the default, or ``#"common"``, which leaves out the last two
-     fields.
+   :keyword format: ``#"combined"``, the default, or ``#"common"``, which leaves out the
+     last two fields.
 
    .. code-block:: dylan
 
@@ -833,15 +853,16 @@ Logging
            listeners: #("127.0.0.1:8080"),
            access-log: make(<access-log>, file: "/var/log/headlong/access.log"));
 
-   The fields are the client address, two that are always ``-``, the time, the first line of the
-   request, the status code, the number of bytes of the body that were sent, and the ``Referer`` and
-   ``User-Agent`` fields of the request. Characters that could be confusing are written as ``\xHH``.
+   The fields are the client address, two that are always ``-``, the time, the first line
+   of the request, the status code, the number of bytes of the body that were sent, and
+   the ``Referer`` and ``User-Agent`` fields of the request. Characters that could be
+   confusing are written as ``\xHH``.
 
    ::
 
       127.0.0.1 - - [10/Oct/2026:13:55:36 -0700] "GET /a HTTP/1.1" 200 2326 "-" "curl/8.14.1"
 
-   A separate thread writes to the file several times a second. Because of that, lines may be slightly
-   out of order. If it can't keep up, lines are discarded, and the number of them is logged as an
-   error. :func:`stop-server` writes everything that remains. An access log can be used by only one
-   server.
+   A separate thread writes to the file several times a second. Because of that, lines
+   may be slightly out of order. If it can't keep up, lines are discarded, and the number
+   of them is logged as an error. :func:`stop-server` writes everything that remains. An
+   access log can be used by only one server.

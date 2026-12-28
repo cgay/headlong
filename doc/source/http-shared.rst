@@ -1,8 +1,9 @@
 The http-shared library
 =======================
 
-Code shared by the client and server libraries: the HTTP/1.1 parser, and functions for parsing the
-values of header fields, cookies and forms. Most programs need only the status codes.
+Code shared by the client and server libraries: the HTTP/1.1 parser, and functions for
+parsing the values of header fields, cookies and forms. Most programs need only the
+status codes.
 
 .. current-library:: http-shared
 .. current-module:: http-shared
@@ -164,8 +165,8 @@ Header fields
 
 .. function:: copy-header-fields
 
-   Returns a copy of some header fields that stays valid when the data they were parsed from is
-   overwritten.
+   Returns a copy of some header fields that stays valid when the data they were parsed
+   from is overwritten.
 
    :signature: copy-header-fields *fields* => *copy*
    :parameter fields: An instance of :class:`<header-fields>`.
@@ -214,9 +215,9 @@ Header fields
 
 .. function:: valid-header-value?
 
-   Returns whether a string can be the value of a header field, which means that it has no control
-   character except tab. The value of a field must be checked before it is sent, because a line end
-   in it could be used to add other fields, or a whole message.
+   Returns whether a string can be the value of a header field, which means that it has
+   no control character except tab. The value of a field must be checked before it is
+   sent, because a line end in it could be used to add other fields, or a whole message.
 
    :signature: valid-header-value? *value* => *valid?*
    :parameter value: A :drm:`<byte-string>`.
@@ -395,8 +396,8 @@ Header field values
 
 .. function:: parse-http-date
 
-   Parses a date in the format returned by :func:`http-date`, or in either of the obsolete formats in
-   RFC 9110, section 5.6.7.
+   Parses a date in the format returned by :func:`http-date`, or in either of the
+   obsolete formats in RFC 9110, section 5.6.7.
 
    :signature: parse-http-date *date* => *time*
    :parameter date: A :drm:`<byte-string>`.
@@ -409,8 +410,8 @@ Header field values
    :signature: parse-parameterized-value *string* => *value* *parameters*
    :parameter string: A :drm:`<byte-string>`, such as ``"Text/HTML; charset=utf-8"``.
    :value value: The value in lowercase, such as ``"text/html"``.
-   :value parameters: An instance of :class:`<parameters>`. The names are in lowercase, and quotes
-     have been removed from the values.
+   :value parameters: An instance of :class:`<parameters>`. The names are in lowercase,
+     and quotes have been removed from the values.
 
 .. function:: best-media-type
 
@@ -418,8 +419,8 @@ Header field values
 
    :signature: best-media-type *accept* *available* => *media-type*
    :parameter accept: The value of the ``Accept`` field, or :drm:`#f` if there isn't one.
-   :parameter available: A :drm:`<sequence>` of media types, as strings, with the preferred one
-     first.
+   :parameter available: A :drm:`<sequence>` of media types, as strings, with the
+     preferred one first.
    :value media-type: A member of ``available``, or :drm:`#f` if none is acceptable.
 
 .. function:: media-type-quality
@@ -433,14 +434,15 @@ Header field values
 
 .. function:: etag-matches?
 
-   Whether an entity tag is in the value of an ``If-Match``, ``If-None-Match`` or ``If-Range`` field.
+   Whether an entity tag is in the value of an ``If-Match``, ``If-None-Match`` or
+   ``If-Range`` field.
 
    :signature: etag-matches? *field-value* *etag* #key *weak?* => *matches?*
-   :parameter field-value: A :drm:`<byte-string>`: a list of entity tags, or ``"*"``, which matches
-     any.
+   :parameter field-value: A :drm:`<byte-string>`: a list of entity tags, or ``"*"``,
+     which matches any.
    :parameter etag: The current entity tag, including its quotes.
-   :parameter #key weak?: Whether to use the weak comparison, as ``If-None-Match`` requires. The
-     default is :drm:`#f`.
+   :parameter #key weak?: Whether to use the weak comparison, as ``If-None-Match``
+     requires. The default is :drm:`#f`.
    :value matches?: A :drm:`<boolean>`.
 
 .. function:: parse-byte-range
@@ -450,8 +452,9 @@ Header field values
    :signature: parse-byte-range *field-value* *total* => *kind* *bpos* *epos*
    :parameter field-value: A :drm:`<byte-string>`, such as ``"bytes=0-499"``.
    :parameter total: The size of the whole content.
-   :value kind: ``#"part"``, ``#"unsatisfiable"`` if the content doesn't have any of the range, or
-     ``#"whole"`` if the field must be ignored. The last includes a request for more than one range.
+   :value kind: ``#"part"``, ``#"unsatisfiable"`` if the content doesn't have any of the
+     range, or ``#"whole"`` if the field must be ignored. The last includes a request for
+     more than one range.
    :value bpos: The index of the first byte.
    :value epos: The index after the last byte.
 
@@ -473,8 +476,8 @@ Parameters
 
    :superclasses: :drm:`<object>`
 
-   They are in the order received. There may be more than one with the same name. Names are
-   case-sensitive. The functions :drm:`size` and :drm:`empty?` can be used.
+   They are in the order received. There may be more than one with the same name. Names
+   are case-sensitive. The functions :drm:`size` and :drm:`empty?` can be used.
 
 .. function:: parameter-value
 
@@ -520,9 +523,9 @@ Percent-encoding
 
    :signature: percent-encode *string* #key *safe* => *encoded*
    :parameter string: A :drm:`<byte-string>`.
-   :parameter #key safe: A :drm:`<byte-string>` of characters not to escape, in addition to letters,
-     digits and ``-._~``. The default is empty, which is right for one segment of a path or one name
-     or value in a query.
+   :parameter #key safe: A :drm:`<byte-string>` of characters not to escape, in addition
+     to letters, digits and ``-._~``. The default is empty, which is right for one
+     segment of a path or one name or value in a query.
    :value encoded: A :drm:`<byte-string>`.
 
 .. function:: percent-decode
@@ -532,9 +535,10 @@ Percent-encoding
    :signature: percent-decode *string* #key *start* *end* *plus?* => *decoded*
    :parameter string: A :drm:`<byte-string>`.
    :parameter #key start: The index at which to start. The default is 0.
-   :parameter #key end: The index at which to stop. The default is the size of the string.
-   :parameter #key plus?: Whether to replace ``+`` with a space, as in a form. The default is
-     :drm:`#f`.
+   :parameter #key end: The index at which to stop. The default is the size of the
+     string.
+   :parameter #key plus?: Whether to replace ``+`` with a space, as in a form. The
+     default is :drm:`#f`.
    :value decoded: A :drm:`<byte-string>`.
 
    Signals :class:`<http-value-error>` if there is an invalid escape.
@@ -548,30 +552,34 @@ Cookies
 
    :signature: parse-cookies *field-value* #key *parameters* => *parameters*
    :parameter field-value: A :drm:`<byte-string>`.
-   :parameter #key parameters: An instance of :class:`<parameters>` to add to. The default is a new
-     one.
+   :parameter #key parameters: An instance of :class:`<parameters>` to add to. The
+     default is a new one.
    :value parameters: An instance of :class:`<parameters>`.
 
 .. function:: format-cookie
 
    Makes the value of a ``Set-Cookie`` field.
 
-   :signature: format-cookie *name* *value* #key *path* *domain* *max-age* *expires* *secure?* *http-only?* *same-site* => *field-value*
+   :signature: format-cookie *name* *value* #key *path* *domain* *max-age* *expires*
+     *secure?* *http-only?* *same-site* => *field-value*
    :parameter name: A :drm:`<byte-string>`.
-   :parameter value: A :drm:`<byte-string>`. It can't have spaces, control characters, characters that
-     aren't ASCII, or any of ``",;\``. Use :func:`percent-encode` if it might.
-   :parameter #key path: The start of the paths for which the client is to send the cookie. The
-     default is the directory of the path of the request.
-   :parameter #key domain: The client is to send the cookie to this host and all its subdomains. The
-     default is only the host that the request was for.
-   :parameter #key max-age: How many seconds the client is to keep the cookie. If this and
-     ``expires`` are :drm:`#f`, the default, that is until the browser is closed. 0 deletes it.
+   :parameter value: A :drm:`<byte-string>`. It can't have spaces, control characters,
+     characters that aren't ASCII, or any of ``",;\``. Use :func:`percent-encode` if it
+     might.
+   :parameter #key path: The start of the paths for which the client is to send the
+     cookie. The default is the directory of the path of the request.
+   :parameter #key domain: The client is to send the cookie to this host and all its
+     subdomains. The default is only the host that the request was for.
+   :parameter #key max-age: How many seconds the client is to keep the cookie. If this
+     and ``expires`` are :drm:`#f`, the default, that is until the browser is closed. 0
+     deletes it.
    :parameter #key expires: The ``<time>`` until which the client is to keep the cookie.
    :parameter #key secure?: Whether to send it only over HTTPS. The default is :drm:`#f`.
    :parameter #key http-only?: Whether to hide it from scripts. The default is :drm:`#t`.
    :parameter #key same-site: When to send it with requests that are made by other sites:
-     ``#"strict"`` for never, ``#"lax"`` for only when the user follows a link, ``#"none"`` for
-     always, or :drm:`#f` to let the client decide. The default is ``#"lax"``.
+     ``#"strict"`` for never, ``#"lax"`` for only when the user follows a link,
+     ``#"none"`` for always, or :drm:`#f` to let the client decide. The default is
+     ``#"lax"``.
    :value field-value: A :drm:`<byte-string>`.
 
    Signals :class:`<http-error>` if any of the arguments is invalid.
@@ -593,8 +601,8 @@ Forms
 
    :signature: parse-urlencoded-form *string* #key *parameters* => *parameters*
    :parameter string: A :drm:`<byte-string>`.
-   :parameter #key parameters: An instance of :class:`<parameters>` to add to. The default is a new
-     one.
+   :parameter #key parameters: An instance of :class:`<parameters>` to add to. The
+     default is a new one.
    :value parameters: An instance of :class:`<parameters>`.
 
    Signals :class:`<http-value-error>` if there is an invalid ``%`` escape.
@@ -602,7 +610,8 @@ Forms
 .. class:: <multipart-reader>
    :sealed:
 
-   Reads the parts of a ``multipart/form-data`` body. Use :func:`make-multipart-reader` to make one.
+   Reads the parts of a ``multipart/form-data`` body. Use :func:`make-multipart-reader`
+   to make one.
 
    :superclasses: :drm:`<object>`
 
@@ -619,7 +628,8 @@ Forms
 
 .. function:: next-form-part
 
-   Returns the next part of a form, after skipping anything that hasn't been read of the one before.
+   Returns the next part of a form, after skipping anything that hasn't been read of the
+   one before.
 
    :signature: next-form-part *reader* => *part*
    :parameter reader: An instance of :class:`<multipart-reader>`.
@@ -630,8 +640,8 @@ Forms
 .. class:: <form-part>
    :sealed:
 
-   One field of a form. Its contents can be read with :func:`read-body-bytes`, until the next part is
-   asked for.
+   One field of a form. Its contents can be read with :func:`read-body-bytes`, until the
+   next part is asked for.
 
    :superclasses: :drm:`<object>`
 
@@ -649,8 +659,8 @@ Forms
 
    :signature: form-part-filename *part* => *filename*
    :parameter part: An instance of :class:`<form-part>`.
-   :value filename: A :drm:`<byte-string>`, or :drm:`#f` if the part isn't a file. Don't use this as
-     the name of a file on the server, because the client can send anything.
+   :value filename: A :drm:`<byte-string>`, or :drm:`#f` if the part isn't a file. Don't
+     use this as the name of a file on the server, because the client can send anything.
 
 .. function:: form-part-content-type
 
@@ -658,7 +668,8 @@ Forms
 
    :signature: form-part-content-type *part* => *content-type*
    :parameter part: An instance of :class:`<form-part>`.
-   :value content-type: A :drm:`<byte-string>`. It is ``"text/plain"`` if the part doesn't say.
+   :value content-type: A :drm:`<byte-string>`. It is ``"text/plain"`` if the part
+     doesn't say.
 
 Assembling messages
 -------------------
@@ -666,19 +677,20 @@ Assembling messages
 .. class:: <byte-buffer>
    :sealed:
 
-   A vector of bytes that grows as needed. Reusing one for many messages avoids allocating memory
-   for each.
+   A vector of bytes that grows as needed. Reusing one for many messages avoids
+   allocating memory for each.
 
    :superclasses: :drm:`<object>`
 
 .. function:: byte-buffer-bytes
 
-   Returns the vector that has the contents of a buffer. It is replaced when the buffer grows.
+   Returns the vector that has the contents of a buffer. It is replaced when the buffer
+   grows.
 
    :signature: byte-buffer-bytes *buffer* => *bytes*
    :parameter buffer: An instance of :class:`<byte-buffer>`.
-   :value bytes: A ``<byte-vector>``. Only the first :func:`byte-buffer-count` elements are
-     meaningful.
+   :value bytes: A ``<byte-vector>``. Only the first :func:`byte-buffer-count` elements
+     are meaningful.
 
 .. function:: byte-buffer-count
 
@@ -976,8 +988,8 @@ Errors
 .. class:: <http-value-error>
    :sealed:
 
-   Signalled when something in a message is invalid, but the message as a whole was received
-   correctly. The connection can still be used.
+   Signalled when something in a message is invalid, but the message as a whole was
+   received correctly. The connection can still be used.
 
    :superclasses: :class:`<http-error>`
 
@@ -986,9 +998,9 @@ Threads
 
 .. function:: wait-with-timeout
 
-   Like ``wait-for`` with a timeout, but may also return early, so call it in a loop that looks at what the
-   thread is waiting for. In Open Dylan 2026.2 ``wait-for`` itself occasionally signals an error when it has
-   a timeout.
+   Like ``wait-for`` with a timeout, but may also return early, so call it in a loop that
+   looks at what the thread is waiting for. In Open Dylan 2026.2 ``wait-for`` itself
+   occasionally signals an error when it has a timeout.
 
    :signature: wait-with-timeout *notification* *timeout* => ()
    :parameter notification: A ``<notification>``. The thread must hold its lock.

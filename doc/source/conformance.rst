@@ -85,28 +85,31 @@ The tests are in ``http-shared-test-suite``.
      - Cookies must be sent with only the characters that are allowed.
      - ``test-format-cookie``
    * - RFC 7578, 4.2
-     - Each part of a form must have a ``Content-Disposition`` of ``form-data`` with a name.
+     - Each part of a form must have a ``Content-Disposition`` of ``form-data`` with a
+       name.
      - ``test-invalid-multipart``
    * - RFC 7578, 4.4
      - The type of a part is ``text/plain`` if it doesn't have a ``Content-Type``.
      - ``test-multipart-form``
    * - RFC 2046, 5.1.1
-     - A delimiter may be followed by blanks. Anything before the first or after the last must be
-       ignored.
+     - A delimiter may be followed by blanks. Anything before the first or after the last
+       must be ignored.
      - ``test-multipart-form``
    * - RFC 9110, 5.6.7
-     - Dates must be accepted in all three formats, and sent in the preferred one. A two-digit year
-       that seems to be more than 50 years in the future must be taken to be in the past.
+     - Dates must be accepted in all three formats, and sent in the preferred one. A
+       two-digit year that seems to be more than 50 years in the future must be taken to
+       be in the past.
      - ``test-http-date``, ``test-full-year``
    * - RFC 9110, 8.8.3.2
      - Weak and strong comparison of entity tags.
      - ``test-etag-matches``
    * - RFC 9110, 12.5.1
-     - The most specific media range that matches a type takes precedence. A weight of 0 means not
-       acceptable.
+     - The most specific media range that matches a type takes precedence. A weight of 0
+       means not acceptable.
      - ``test-best-media-type``
    * - RFC 9110, 14.1.2
-     - Byte ranges, including one that is longer than the content, and one with very large numbers.
+     - Byte ranges, including one that is longer than the content, and one with very
+       large numbers.
      - ``test-parse-byte-range``
 
 Server
@@ -137,28 +140,28 @@ The tests are in ``http-server-test-suite``.
        ``GET``.
      - ``test-head-request``
    * - RFC 9110, 9.3.7
-     - The response to ``OPTIONS`` should list the methods that are allowed. ``OPTIONS *`` applies to
-       the server in general.
+     - The response to ``OPTIONS`` should list the methods that are allowed.
+       ``OPTIONS *`` applies to the server in general.
      - ``test-options``
    * - RFC 9110, 10.1.1
      - ``Expect: 100-continue`` is answered when the handler starts to read the body, and must be
        ignored in an HTTP/1.0 request.
      - ``test-expect-continue``
    * - RFC 9110, 13.1.1
-     - ``If-Match`` must use the strong comparison, and the method must not be performed if it's
-       false.
+     - ``If-Match`` must use the strong comparison, and the method must not be performed
+       if it's false.
      - ``test-conditional-requests``
    * - RFC 9110, 13.1.2
-     - ``If-None-Match`` must use the weak comparison. If it's false for ``GET`` or ``HEAD`` the
-       response must be a 304.
+     - ``If-None-Match`` must use the weak comparison. If it's false for ``GET`` or
+       ``HEAD`` the response must be a 304.
      - ``test-conditional-requests``
    * - RFC 9110, 13.1.3 and 13.1.4
-     - ``If-Modified-Since`` and ``If-Unmodified-Since`` must be ignored if the date is invalid, or if
-       there is respectively an ``If-None-Match`` or ``If-Match`` field.
+     - ``If-Modified-Since`` and ``If-Unmodified-Since`` must be ignored if the date is
+       invalid, or if there is respectively an ``If-None-Match`` or ``If-Match`` field.
      - ``test-conditional-requests``
    * - RFC 9110, 13.1.5
-     - ``Range`` must be ignored if the condition in ``If-Range`` is false. That uses the strong
-       comparison, or an exact match of a date.
+     - ``Range`` must be ignored if the condition in ``If-Range`` is false. That uses the
+       strong comparison, or an exact match of a date.
      - ``test-range-requests``
    * - RFC 9110, 13.2.2
      - The order in which conditions are evaluated.
@@ -179,11 +182,12 @@ The tests are in ``http-server-test-suite``.
      - A 405 response must have an ``Allow`` field.
      - ``test-routes``
    * - RFC 9112, 3.2.2
-     - A server must accept a target that is a complete URI, and must then ignore ``Host``.
+     - A server must accept a target that is a complete URI, and must then ignore
+       ``Host``.
      - ``test-request-accessors``, ``test-virtual-hosts``
    * - RFC 10008, 2
-     - A ``QUERY`` request without a ``Content-Type`` must fail. It gets a 400. It's up to the handler
-       to check that the type is right.
+     - A ``QUERY`` request without a ``Content-Type`` must fail. It gets a 400. It's up
+       to the handler to check that the type is right.
      - ``test-query-method``
    * - RFC 9112, 6.1
      - ``Transfer-Encoding`` must not be sent to an HTTP/1.0 client, or in a 204 response.
@@ -223,8 +227,8 @@ The tests are in ``http-client-test-suite``.
      - A client must send ``Host``, and should send it first.
      - ``test-request-head``
    * - RFC 9110, 8.6
-     - A client should send ``Content-Length`` with an empty body if the method usually has one, and
-       not otherwise.
+     - A client should send ``Content-Length`` with an empty body if the method usually
+       has one, and not otherwise.
      - ``test-request-head``, ``test-request-methods``
    * - RFC 9110, 9.2.2
      - A request must not be repeated automatically unless its method is idempotent.
@@ -246,28 +250,30 @@ The tests are in ``http-client-test-suite``.
      - A response that ends early is incomplete.
      - ``test-incomplete-response``
    * - RFC 9112, 9.3
-     - A connection must not be used again if the response says so, or is HTTP/1.0 without
-       ``Connection: keep-alive``.
+     - A connection must not be used again if the response says so, or is HTTP/1.0
+       without ``Connection: keep-alive``.
      - ``test-connection-reuse``
    * - RFC 9112, 9.5
-     - A client should watch for an error response while it sends a body, and stop sending if it gets
-       one.
+     - A client should watch for an error response while it sends a body, and stop
+       sending if it gets one.
      - ``test-early-error-response``
    * - RFC 9110, 4.3.4
-     - A client must check that a server's certificate is for the host in the URL, and report it or
-       close the connection if not. It signals an error.
+     - A client must check that a server's certificate is for the host in the URL, and
+       report it or close the connection if not. It signals an error.
      - ``test-https-certificates``
    * - RFC 9112, 9.8
-     - A client must treat a response as incomplete if TLS ends without a closing alert and the
-       response has no length.
+     - A client must treat a response as incomplete if TLS ends without a closing alert
+       and the response has no length.
      - ``test-truncated-response``
 
 HTTP/2
 ------
 
-For the server, every change is also checked with `h2spec <https://github.com/summerwind/h2spec>`_, which
-``tools/run-h2spec.py`` runs. These are in ``http2-test-suite``, except for those whose names start with
-``test-http2``, which are in ``http-server-test-suite`` or, for clients, ``http-client-test-suite``.
+For the server, every change is also checked with
+`h2spec <https://github.com/summerwind/h2spec>`_, which ``tools/run-h2spec.py`` runs.
+These are in ``http2-test-suite``, except for those whose names start with
+``test-http2``, which are in ``http-server-test-suite`` or, for clients,
+``http-client-test-suite``.
 
 .. list-table::
    :header-rows: 1
@@ -280,8 +286,8 @@ For the server, every change is also checked with `h2spec <https://github.com/su
      - A connection must start with the preface and a SETTINGS frame.
      - ``test-session-start``, ``test-invalid-session-start``
    * - RFC 9113, 4 to 6
-     - What isn't allowed in each type of frame, and whether that is an error for a stream or for the
-       connection. Unknown types, flags and settings are ignored.
+     - What isn't allowed in each type of frame, and whether that is an error for a
+       stream or for the connection. Unknown types, flags and settings are ignored.
      - ``test-connection-errors``, ``test-stream-errors``, ``test-ignored-frames``
    * - RFC 9113, 4.3
      - A header block may be divided into any frames, with nothing between them.
@@ -291,21 +297,23 @@ For the server, every change is also checked with `h2spec <https://github.com/su
      - ``test-maximum-streams``
    * - RFC 9113, 5.2 and 6.9
      - Flow control, in both directions, including a change that makes a window negative.
-     - ``test-receive-windows``, ``test-growing-windows``, ``test-send-windows``, ``test-http2-large-upload``
+     - ``test-receive-windows``, ``test-growing-windows``, ``test-send-windows``,
+       ``test-http2-large-upload``
    * - RFC 9113, 6.8
-     - A server that is closing a connection should send GOAWAY, and finish what it accepted.
+     - A server that is closing a connection should send GOAWAY, and finish what it
+       accepted.
      - ``test-close-session``, ``test-http2-stop-server``
    * - RFC 9113, 8.1.1
-     - A malformed request must be a stream error. That includes a body that doesn't match
-       ``Content-Length``.
+     - A malformed request must be a stream error. That includes a body that doesn't
+       match ``Content-Length``.
      - ``test-http2-invalid-requests``, ``test-body-length``
    * - RFC 9113, 8.2 and 8.3
-     - Field names must be lowercase, fields about the connection aren't allowed, several ``Cookie`` fields
-       must be joined, and the rules for pseudo-header fields.
+     - Field names must be lowercase, fields about the connection aren't allowed, several
+       ``Cookie`` fields must be joined, and the rules for pseudo-header fields.
      - ``test-http2-invalid-requests``, ``test-http2-request``
    * - RFC 9113, 10.5
-     - Limits on what a client can make the server do, such as with many resets, empty frames or
-       requests for replies.
+     - Limits on what a client can make the server do, such as with many resets, empty
+       frames or requests for replies.
      - ``test-maximum-streams``, ``test-header-limits``, ``test-too-many-replies``
    * - RFC 9113, 3.4 and 6.5.2
      - A client must send the preface first, and can forbid server push. It does.
@@ -314,7 +322,8 @@ For the server, every change is also checked with `h2spec <https://github.com/su
      - A client must not have more streams than the server allows.
      - ``test-client-maximum-streams``, ``test-http2-maximum-streams``
    * - RFC 9113, 8.1
-     - A client must accept a complete response even if the server doesn't want the rest of the request.
+     - A client must accept a complete response even if the server doesn't want the rest
+       of the request.
      - ``test-client-early-response``, ``test-http2-early-error``
    * - RFC 9113, 8.1.1
      - A client must not accept a malformed response.
@@ -338,11 +347,12 @@ These are accepted or rejected contrary to what the specifications say or recomm
   servers do.
 * The characters ``"<>\^`{|}`` are accepted in a request target, because browsers send them.
 * In an absolute-form target only the scheme is checked so far.
-* If a request asks for more than one range, the whole content is sent. RFC 9110, section 14.2,
-  allows this.
-* Conditions are evaluated only for files, and only for ``GET`` and ``HEAD``. The server can't know the
-  entity tag of anything that a handler generates.
-* The segments ``.`` and ``..`` aren't removed from the path of a request, which RFC 3986, section
-  6.2.2.3, suggests. They are compared with routes like any others, and never match a file.
-* An unknown method gets a 405 response if there is a route for the path. RFC 9110, section 9.1,
-  recommends 501.
+* If a request asks for more than one range, the whole content is sent. RFC 9110, section
+  14.2, allows this.
+* Conditions are evaluated only for files, and only for ``GET`` and ``HEAD``. The server
+  can't know the entity tag of anything that a handler generates.
+* The segments ``.`` and ``..`` aren't removed from the path of a request, which RFC
+  3986, section 6.2.2.3, suggests. They are compared with routes like any others, and
+  never match a file.
+* An unknown method gets a 405 response if there is a route for the path. RFC 9110,
+  section 9.1, recommends 501.

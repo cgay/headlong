@@ -1,8 +1,8 @@
 HTTP
 ====
 
-An HTTP client and server for Dylan. Both libraries support HTTP/1.1, with and without TLS, and
-HTTP/2, with TLS only.
+An HTTP client and server for Dylan. Both libraries support HTTP/1.1, with and without
+TLS, and HTTP/2, with TLS only.
 
 .. toctree::
    :maxdepth: 2
