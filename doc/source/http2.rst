@@ -57,8 +57,7 @@ To encode a header block, call :func:`start-header-block` and then
 
    Decodes a whole header block, and calls a function with each field.
 
-   :signature: decode-header-block *decoder* *data* *bpos* *epos* *receive* #key
-     *maximum-size* => *complete?*
+   :signature: decode-header-block *decoder* *data* *bpos* *epos* *receive* #key *maximum-size* => *complete?*
    :parameter decoder: An instance of :class:`<hpack-decoder>`.
    :parameter data: A ``<byte-vector>``. If the block was sent in several frames, their
      contents must be put together first.
@@ -363,8 +362,7 @@ Streams
 
    Sends header fields, part of a body, or both.
 
-   :signature: write-stream *stream* *put-fields* *data* *bpos* *epos* *end?* #key
-     *timeout* => ()
+   :signature: write-stream *stream* *put-fields* *data* *bpos* *epos* *end?* #key *timeout* => ()
    :parameter stream: An instance of :class:`<http2-stream>`.
    :parameter put-fields: A :drm:`<function>`, or :drm:`#f` if there are no header
      fields. It is called with another function, which it must call with the name and

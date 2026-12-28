@@ -70,9 +70,7 @@ Requests
 
    Makes a request and reads the whole response.
 
-   :signature: http-request *method* *url* #key *client* *headers* *body* *content-type*
-     *follow-redirects* *check-status* *connect-timeout* *read-timeout* *total-timeout*
-     => *response*
+   :signature: http-request *method* *url* #key *client* *headers* *body* *content-type* *follow-redirects* *check-status* *connect-timeout* *read-timeout* *total-timeout* => *response*
    :parameter method: The request method, which is case-sensitive, such as ``"GET"``. It
      may be any except ``"CONNECT"``.
    :parameter url: A :drm:`<string>`, a complete URL. Characters that aren't allowed in a

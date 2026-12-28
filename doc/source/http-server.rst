@@ -741,8 +741,7 @@ Responses
 
    Adds a ``Set-Cookie`` field.
 
-   :signature: add-response-cookie *response* *name* *value* #key *path* *domain*
-     *max-age* *expires* *secure?* *http-only?* *same-site* => ()
+   :signature: add-response-cookie *response* *name* *value* #key *path* *domain* *max-age* *expires* *secure?* *http-only?* *same-site* => ()
    :parameter response: An instance of :class:`<response>`.
    :parameter name: A :drm:`<byte-string>`.
    :parameter value: A :drm:`<byte-string>`.

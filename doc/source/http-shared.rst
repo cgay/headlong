@@ -560,8 +560,7 @@ Cookies
 
    Makes the value of a ``Set-Cookie`` field.
 
-   :signature: format-cookie *name* *value* #key *path* *domain* *max-age* *expires*
-     *secure?* *http-only?* *same-site* => *field-value*
+   :signature: format-cookie *name* *value* #key *path* *domain* *max-age* *expires* *secure?* *http-only?* *same-site* => *field-value*
    :parameter name: A :drm:`<byte-string>`.
    :parameter value: A :drm:`<byte-string>`. It can't have spaces, control characters,
      characters that aren't ASCII, or any of ``",;\``. Use :func:`percent-encode` if it
