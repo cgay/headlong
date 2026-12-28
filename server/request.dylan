@@ -10,6 +10,14 @@ define sealed class <request> (<object>)
   slot %target :: <byte-string> = "";
   slot %path :: <byte-string> = "";
   slot %query :: false-or(<byte-string>) = #f;
+  // The host and port in the target, if it's a whole URI.
+  slot %authority :: false-or(<byte-string>) = #f;
+  // These are parsed when they're first asked for.
+  slot %query-parameters :: false-or(<parameters>) = #f;
+  slot %cookies :: false-or(<parameters>) = #f;
+  // Whether the head was parsed, and whether the request has been added to the access log.
+  slot %valid? :: <boolean> = #f;
+  slot %logged? :: <boolean> = #f;
 
   // What the client needs in the response.
   slot %head? :: <boolean> = #f;        // It's a HEAD request.
@@ -35,6 +43,10 @@ define function reset-request (request :: <request>) => ()
   let target = head.request-head-target;
   request.%target := target;
   set-path-and-query(request, target, head.request-head-target-form);
+  request.%query-parameters := #f;
+  request.%cookies := #f;
+  request.%valid? := #t;
+  request.%logged? := #f;
   request.%head? := head.request-head-method = "HEAD";
   request.%minor-version := minor-version;
   // RFC 9112, section 9.3.
@@ -57,6 +69,8 @@ end function;
 
 // Prepare to respond to a request for which the head is invalid, so nothing is known about it.
 define function reset-request-after-error (request :: <request>) => ()
+  request.%valid? := #f;
+  request.%logged? := #f;
   request.%head? := #f;
   request.%minor-version := 1;
   request.%persistent? := #f;
@@ -77,6 +91,7 @@ define function set-path-and-query
           end
         end;
   // Only a proxy is normally sent a whole URI, but a server must accept it.
+  request.%authority := #f;
   let bpos = if (form == #"absolute")
                let colon :: <integer> = find(':', 0);
                let authority
@@ -86,8 +101,11 @@ define function set-path-and-query
                    else
                      colon + 1
                    end;
-               min(find('/', authority) | target.size,
-                   find('?', authority) | target.size)
+               let authority-epos = min(find('/', authority) | target.size,
+                                        find('?', authority) | target.size);
+               request.%authority
+                 := copy-sequence(target, start: authority, end: authority-epos);
+               authority-epos
              else
                0
              end;
@@ -122,6 +140,49 @@ end function;
 define function request-header
     (request :: <request>, name :: <byte-string>) => (value :: false-or(<byte-string>))
   header-value(request.%head.message-head-fields, name)
+end function;
+
+// Return the name or address of the host that the request is for, in lowercase and without a
+// port, or #f if there isn't one, as is possible in HTTP/1.0. If the target is a whole URI, the
+// Host field must be ignored (RFC 9112, section 3.2.2).
+define function request-host (request :: <request>) => (host :: false-or(<byte-string>))
+  let host = host-without-port(request.%authority | request-header(request, "Host") | "");
+  ~empty?(host) & as-lowercase(host)
+end function;
+
+// The host may be an IPv6 address in brackets, which has colons of its own.
+define function host-without-port (host :: <byte-string>) => (host :: <byte-string>)
+  let colon = find-last(host, ':');
+  let bracket = find-last(host, ']');
+  if (colon & (~bracket | bracket < colon))
+    copy-sequence(host, end: colon)
+  else
+    host
+  end
+end function;
+
+define function request-client-address
+    (request :: <request>) => (address :: <byte-string>)
+  request.%connection.%client-address
+end function;
+
+define function request-query-parameters
+    (request :: <request>) => (parameters :: <parameters>)
+  request.%query-parameters
+    | (request.%query-parameters := with-valid-values
+                                      parse-urlencoded-form(request.%query | "")
+                                    end)
+end function;
+
+define function request-cookies (request :: <request>) => (cookies :: <parameters>)
+  request.%cookies
+    | begin
+        let cookies = make(<parameters>);
+        for (value in header-values(request.%head.message-head-fields, "Cookie"))
+          parse-cookies(value, parameters: cookies);
+        end;
+        request.%cookies := cookies
+      end
 end function;
 
 

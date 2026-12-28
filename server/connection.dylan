@@ -13,6 +13,11 @@ define sealed class <connection> (<object>)
     required-init-keyword: server:;
   constant slot %socket :: <client-socket>,
     required-init-keyword: socket:;
+  constant slot %client-address :: <byte-string>,
+    required-init-keyword: client-address:;
+  // Determines which buffer of the access log is used.
+  constant slot %shard-number :: <integer>,
+    required-init-keyword: shard-number:;
   slot %phase :: <connection-phase> = #"idle";
   // The request and response, and the buffers they use, are reused for each request.
   slot %request :: <request>;
@@ -161,6 +166,8 @@ end function;
 define function finish-request (conn :: <connection>) => (continue? :: <boolean>)
   let request = conn.%request;
   finish-response(conn.%response);
+  // Do this before skip-body, because that overwrites the head of the request.
+  log-request(conn);
   if (conn.%response.%keep-alive? & skip-body(request))
     #t
   else
@@ -190,17 +197,31 @@ define function recover-from-error
       #f;
     #"handling" =>
       if (conn.%input-ok? & conn.%output-ok?)
-        report-error("error in the handler for %s %s: %s",
-                     conn.%request.request-method, conn.%request.request-path,
-                     error-message(err));
+        let status-error? = instance?(err, <http-status-error>) & ~response.%started?;
+        if (~status-error?)
+          report-error(conn.%server, "error in the handler for %s %s: %s",
+                       conn.%request.request-method, conn.%request.request-path,
+                       error-message(err));
+        end;
         // If some of the response has been sent, the only way to tell the client that it isn't
         // complete is to close the connection without ending it.
-        if (~response.%started?)
-          set-error-response(response, $status-internal-server-error);
+        if (response.%started?)
+          log-request(conn);
+          #f
+        else
+          if (status-error?)
+            set-error-response(response, err.http-status-error-status,
+                               message: error-message(err));
+          else
+            set-error-response(response, $status-internal-server-error);
+          end;
           finish-request(conn)
         end
       else
         respond-to-input-error(conn, err);
+        if (response.%started?)
+          log-request(conn);
+        end;
         #f
       end;
   end select
@@ -219,6 +240,7 @@ define function respond-to-input-error (conn :: <connection>, err :: <error>) =>
     conn.%input-ok? := #f;
     set-error-response(response, status);
     finish-response(response);
+    log-request(conn);
     conn.%linger? := #t;
   end;
 end function;

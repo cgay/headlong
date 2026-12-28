@@ -1,9 +1,10 @@
 Module: http-benchmark-server
 Synopsis: The server measured by run.py
 
-// Usage: http-benchmark-server [host:port]
+// Usage: http-benchmark-server [host:port [directory]]
 //
-// Serves until it's killed. The default is port 8080 of the loopback interface.
+// Serves until it's killed. The default is port 8080 of the loopback interface. The files in the
+// directory, if there is one, are served under /files.
 
 
 define function make-body (nbytes :: <integer>) => (body :: <byte-string>)
@@ -63,6 +64,9 @@ define function main () => ()
                            end);
   add-route(server, "/upload", upload, methods: #("POST"));
   add-route(server, "/allocated", allocated);
+  if (arguments.size > 1)
+    add-route(server, "/files/{path*}", make(<static-files>, directory: arguments[1]));
+  end;
   start-server(server);
   format-out("%d\n", server.http-server-ports[0]);
   force-out();

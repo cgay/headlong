@@ -225,3 +225,70 @@ define test test-incomplete-body ()
        assert-equal(<incomplete-body-error>, error-class);
      end);
 end test;
+
+define test test-request-host ()
+  for (item in #(#("example.com", "example.com"), #("Example.COM:80", "example.com"),
+                 #("[::1]:80", "[::1]"), #("[::1]", "[::1]"), #("", "#f")))
+    let text = concatenate(lines("GET / HTTP/1.1", concatenate("Host: ", item[0])), "\r\n");
+    call-with-server
+      (method (server)
+         add-route(server, "/", method (request, response)
+                                  format(response, "%s", request.request-host);
+                                end);
+       end,
+       method (port)
+         assert-equal(item[1], reply-to(port, text).reply-body, "Host: %s", item[0]);
+       end);
+  end;
+end test;
+
+define test test-request-client-address ()
+  let reply = reply-with(method (request, response)
+                           write(response, request.request-client-address);
+                         end,
+                         "GET /");
+  assert-equal("127.0.0.1", reply.reply-body);
+end test;
+
+define test test-query-parameters ()
+  local method describe (request, response)
+          // Calling it twice is the same as calling it once.
+          request.request-query-parameters;
+          do-parameters(method (name, value) format(response, "%s=%s,", name, value) end,
+                        request.request-query-parameters);
+        end;
+  assert-equal("a=1 2,b=,a=&,", reply-with(describe, "GET /?a=1+2&b&a=%26").reply-body);
+  assert-equal("", reply-with(describe, "GET /").reply-body);
+  assert-equal("400 Bad Request\ninvalid percent escape\n",
+               reply-with(describe, "GET /?a=%zz").reply-body);
+end test;
+
+define test test-request-cookies ()
+  local method describe (request, response)
+          do-parameters(method (name, value) format(response, "%s=%s,", name, value) end,
+                        request.request-cookies);
+        end;
+  assert-equal("a=1,b=2,c=3,",
+               reply-with(describe, "GET /", "Cookie: a=1; b=2", "cookie: c=3").reply-body);
+  assert-equal("", reply-with(describe, "GET /").reply-body);
+end test;
+
+// Nothing may remain from one request to the next on the same connection.
+define test test-parameters-are-reset ()
+  call-with-server
+    (method (server)
+       add-route(server, "/",
+                 method (request, response)
+                   format(response, "%d %d", request.request-query-parameters.size,
+                          request.request-cookies.size);
+                 end);
+     end,
+     method (port)
+       with-socket (sock = connect-to(port))
+         send-bytes(sock, request-text("GET /?a&b", "Cookie: c=1"));
+         assert-equal("2 1", receive-reply(sock).reply-body);
+         send-bytes(sock, request-text("GET /"));
+         assert-equal("0 0", receive-reply(sock).reply-body);
+       end;
+     end);
+end test;

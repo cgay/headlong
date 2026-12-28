@@ -19,15 +19,45 @@ end function;
 define sealed class <incomplete-body-error> (<http-error>)
 end class;
 
-// Report an error that there is nobody to signal to. The message is written all at once so that
-// those from different threads aren't mixed.
-//
-// TODO: Use the log, when there is one.
-define function report-error (format-string :: <string>, #rest format-arguments) => ()
-  let message = apply(format-to-string, format-string, format-arguments);
+// Signalled by a handler, or on its behalf, to end the request with an error response.
+define sealed class <http-status-error> (<http-error>)
+  constant slot %status :: <integer>,
+    required-init-keyword: status:;
+end class;
+
+define function http-status-error-status
+    (err :: <http-status-error>) => (status :: <integer>)
+  err.%status
+end function;
+
+// The message is sent to the client.
+define function http-status-error
+    (status :: <integer>, format-string :: <string>, #rest format-arguments)
+ => (will-never-return :: <bottom>)
+  if (status < 400 | status > 599)
+    server-error("%d is not the status code of an error", status);
+  end;
+  error(make(<http-status-error>,
+             status: status,
+             format-string: format-string,
+             format-arguments: format-arguments))
+end function;
+
+// Parse something that came from the client. If it's invalid that's not an error in the handler.
+define macro with-valid-values
+  { with-valid-values ?:body end }
+    => { block ()
+           ?body
+         exception (err :: <http-value-error>)
+           http-status-error($status-bad-request, "%s", err)
+         end }
+end macro;
+
+// Log an error that there is nobody to signal to. Nothing more can be done if that fails.
+define function report-error
+    (server :: <http-server>, format-string :: <string>, #rest format-arguments) => ()
   block ()
-    write(*standard-error*, concatenate("http-server: ", message, "\n"));
-    force-output(*standard-error*);
+    apply(log-message, $error-level, server.%log, format-string, format-arguments);
   exception (<error>)
     #f
   end;

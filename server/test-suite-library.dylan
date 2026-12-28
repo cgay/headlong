@@ -4,8 +4,10 @@ define library http-server-test-suite
   use common-dylan;
   use http-shared;
   use io;
+  use logging;
   use sockets;
   use strings;
+  use system;
   use testworks;
   use time;
 
@@ -16,13 +18,19 @@ define module http-server-test-suite
   use byte-vector,
     import: { copy-bytes };
   use common-dylan;
+  use file-system,
+    import: { create-symbolic-link, with-open-file };
   use format,
     import: { format, format-to-string };
   use http-shared;
+  use locators,
+    import: { <file-locator>, file-locator, subdirectory-locator };
+  use logging,
+    import: { <log>, <stream-log-target>, target-stream };
   use sockets;
   use streams;
   use strings,
-    import: { ends-with?, starts-with? };
+    import: { ends-with?, find-substring, starts-with? };
   use testworks;
   use threads;
   use time;

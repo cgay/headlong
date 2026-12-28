@@ -3,6 +3,7 @@ Module: dylan-user
 define library http-shared-test-suite
   use common-dylan;
   use testworks;
+  use time;
 
   use http-shared;
 end library;
@@ -15,6 +16,7 @@ define module http-shared-test-suite
     import: { format-to-string };
   use simple-random;
   use testworks;
+  use time;
 
   use http-shared;
   use http-shared-internals;

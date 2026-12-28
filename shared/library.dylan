@@ -20,6 +20,7 @@ define module http-shared
     <http-error>,
     <http-parse-error>,
       http-parse-error-status,
+    <http-value-error>,
 
     // Status codes
     $status-continue,
@@ -116,7 +117,42 @@ define module http-shared
       chunked-decoder-finished?,
       chunked-decoder-trailers,
     decode-chunked,
-    read-body-bytes;
+    read-body-bytes,
+
+    // Percent-encoding
+    percent-decode,
+    percent-encode,
+
+    // Values of particular header fields
+    best-media-type,
+    etag-matches?,
+    http-date,
+    media-type-quality,
+    parse-byte-range,
+    parse-http-date,
+    parse-parameterized-value,
+    token-character?,
+
+    // Named strings
+    <parameters>,
+    add-parameter,
+    do-parameters,
+    parameter-value,
+    parameter-values,
+
+    // Cookies
+    format-cookie,
+    parse-cookies,
+
+    // Forms
+    parse-urlencoded-form,
+    <multipart-reader>,
+    make-multipart-reader,
+    next-form-part,
+    <form-part>,
+      form-part-content-type,
+      form-part-filename,
+      form-part-name;
 end module;
 
 // The implementation. Names exported from here are only for use by the test suite.
@@ -124,6 +160,11 @@ define module http-shared-internals
   use byte-vector,
     import: { <byte>, copy-bytes };
   use common-dylan;
+  use streams,
+    import: { <byte-character>, with-output-to-string };
+  use strings,
+    import: { decimal-digit?, starts-with?, string-equal-ic?, strip };
+  use time;
   use uncommon-utils,
     import: { enum-definer };
 
@@ -132,5 +173,7 @@ define module http-shared-internals
   export
     $field-names,
     find-field-id,
-    intern-method;
+    full-year,
+    intern-method,
+    parse-quality;
 end module;

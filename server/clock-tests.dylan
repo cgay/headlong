@@ -1,10 +1,11 @@
 Module: http-server-test-suite
 
 
-define test test-http-date ()
-  // The example in RFC 9110, section 5.6.7.
-  assert-equal("Sun, 06 Nov 1994 08:49:37 GMT",
-               http-date(compose-time(1994, $november, 6, 8, 49, 37, 0)));
+define test test-log-date ()
+  let time = compose-time(2000, $october, 10, 20, 55, 36, 0);
+  assert-equal("10/Oct/2000:20:55:36 +0000", log-date(time, zone: $utc));
+  assert-equal("10/Oct/2000:13:55:36 -0700",
+               log-date(time, zone: make(<fixed-zone>, offset-seconds: -7 * 3600)));
 end test;
 
 define test test-monotonic-milliseconds ()

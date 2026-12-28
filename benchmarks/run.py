@@ -33,6 +33,8 @@ WORKLOADS = [
     ("10 KB body", "/10k", 0),
     ("1 MB body", "/1m", 0),
     ("100 KB POST", "/upload", 100 * 1024),
+    ("10 KB file", "/files/10k", 0),
+    ("1 MB file", "/files/1m", 0),
 ]
 
 
@@ -51,8 +53,8 @@ def cpu_seconds(pid):
     return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
 
 
-def measure(load, path, post_bytes, connections, keep_alive, warmup, seconds):
-    server = subprocess.Popen([SERVER, "127.0.0.1:0"], stdout=subprocess.PIPE, text=True)
+def measure(directory, load, path, post_bytes, connections, keep_alive, warmup, seconds):
+    server = subprocess.Popen([SERVER, "127.0.0.1:0", directory], stdout=subprocess.PIPE, text=True)
     try:
         port = int(server.stdout.readline())
 
@@ -118,6 +120,8 @@ def main():
     print("|---|---|--:|--:|--:|--:|--:|--:|--:|--:|")
     with tempfile.TemporaryDirectory() as directory:
         load = os.path.join(directory, "load")
+        for name, size in (("10k", 10 * 1024), ("1m", 1024 * 1024)):
+            pathlib.Path(directory, name).write_bytes(b"x" * size)
         subprocess.check_call(["cc", "-O2", "-D_GNU_SOURCE", "-o", load,
                                ROOT / "benchmarks/load.c"])
         rows = [(workload, keep_alive, connections)
@@ -128,8 +132,8 @@ def main():
         for _ in range(options.repeat):
             for row in rows:
                 (_, path, post_bytes), keep_alive, connections = row
-                results[row].append(measure(load, path, post_bytes, connections, keep_alive,
-                                            options.warmup, options.seconds))
+                results[row].append(measure(directory, load, path, post_bytes, connections,
+                                            keep_alive, options.warmup, options.seconds))
     for (workload, keep_alive, connections), runs in results.items():
         def median(key):
             return statistics.median(run[key] for run in runs)

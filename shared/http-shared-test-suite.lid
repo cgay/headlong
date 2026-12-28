@@ -7,3 +7,8 @@ Files: test-suite-library
        headers-tests
        parser-tests
        body-tests
+       escapes-tests
+       parameters-tests
+       header-values-tests
+       cookies-tests
+       forms-tests
