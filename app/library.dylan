@@ -1,17 +1,17 @@
 Module: dylan-user
 
+// Everything is in the headlong-app library, so that it can be tested.
 define library headlong
   use common-dylan;
-  use io;
+  use system;
 
-  use http-server;
-  use toml;
+  use headlong-app;
 end library;
 
 define module headlong
   use common-dylan;
-  use format-out;
+  use operating-system,
+    import: { exit-application };
 
-  use http-server;
-  use toml;
+  use headlong-app;
 end module;

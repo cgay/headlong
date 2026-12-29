@@ -30,6 +30,9 @@ define sealed class <http-client> (<closable-object>)
 
   // The lock is for the slots below. It isn't held while connecting or transferring data.
   constant slot %lock :: <simple-lock> = make(<simple-lock>);
+  // Call release-all on this only after releasing the lock. In Open Dylan 2026.2 a wait-for whose
+  // timeout expires can otherwise cause a deadlock, because it waits for the lock while it holds
+  // something that release-all needs.
   slot %changed :: <notification>; // A connection became idle or was closed.
   slot %closed? :: <boolean> = #f;
   constant slot %pools :: <string-table> = make(<string-table>); // The keys are origins.
@@ -85,8 +88,8 @@ define method close (client :: <http-client>, #key) => ()
         pool.%count := pool.%count - 1;
       end;
     end;
-    release-all(client.%changed);
   end;
+  release-all(client.%changed);
   do(close-socket, idle);
 end method;
 
@@ -232,10 +235,11 @@ define function release-connection
         client.%next-sweep := now + lifetime;
         expired := remove-expired(client, now);
       end;
-      release-all(client.%changed);
     end;
   end;
-  if (~released?)
+  if (released?)
+    release-all(client.%changed);
+  else
     discard-connection(client, conn);
   end;
   do(close-socket, expired);
@@ -270,6 +274,6 @@ end function;
 define function forget-connection (client :: <http-client>, pool :: <connection-pool>) => ()
   with-lock (client.%lock)
     pool.%count := pool.%count - 1;
-    release-all(client.%changed);
   end;
+  release-all(client.%changed);
 end function;

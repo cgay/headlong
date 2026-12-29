@@ -24,7 +24,7 @@ define sealed class <access-log> (<object>)
 
   // For telling the writer to stop.
   constant slot %lock :: <simple-lock> = make(<simple-lock>);
-  slot %stop-notification :: <notification>;
+  slot %stop-notification :: <notification>; // See the comment about %changed in <http-server>.
   slot %stopping? :: <boolean> = #f;
 end class;
 
@@ -71,8 +71,8 @@ end function;
 define function stop-access-log (log :: <access-log>) => ()
   with-lock (log.%lock)
     log.%stopping? := #t;
-    release-all(log.%stop-notification);
   end;
+  release-all(log.%stop-notification);
   join-thread(log.%writer);
   log.%writer := #f;            // As in stop-server, so that the thread can be finalized.
 end function;
