@@ -1,14 +1,15 @@
 # headlong
 
 An HTTP client and server for [Dylan](https://opendylan.org). The client and server
-libraries are implemented, except for HTTPS and HTTP/2. See [complete-plan.md](complete-plan.md).
+libraries support HTTP/1.1, with and without TLS. The server also supports HTTP/2, but the client
+doesn't yet. See [complete-plan.md](complete-plan.md).
 
 | Directory | Library       | Purpose                                        |
 |-----------|---------------|------------------------------------------------|
 | `shared`  | `http-shared` | Code shared by the client and server           |
 | `server`  | `http-server` | Server library                                 |
 | `client`  | `http-client` | Client library                                 |
-| `http2`   | `http2`       | Header compression for HTTP/2; not used by the client or server yet |
+| `http2`   | `http2`       | The parts of HTTP/2 that the client will share with the server |
 | `toml`    | `toml`        | TOML parser (will be moved to its own library) |
 | `app`     | `headlong`    | Command line server, configured by a TOML file |
 
@@ -25,7 +26,16 @@ The [documentation](doc/source/headlong.rst) describes what that may contain.
 
 ## Building and testing
 
-Open Dylan 2026.2 or later is required. Run these commands in the top-level directory. The
+Open Dylan 2026.2 or later is required, and OpenSSL with its headers. On Debian and Ubuntu that is
+the `libssl-dev` package. On macOS, install it with Homebrew, and say where it is before building:
+
+```shell
+brew install openssl@3
+export CPATH="$(brew --prefix openssl@3)/include"
+export LIBRARY_PATH="$(brew --prefix openssl@3)/lib"
+```
+
+Run these commands in the top-level directory. The
 first installs dependencies.
 
 ```shell
@@ -42,6 +52,13 @@ run them, given a copy:
 ```shell
 deft build toml-decoder
 tools/run-toml-test.py path/to/toml-test
+```
+
+To check the server with [h2spec](https://github.com/summerwind/h2spec), a conformance test for HTTP/2,
+given that program:
+
+```shell
+tools/run-h2spec.py path/to/h2spec
 ```
 
 To build the documentation, which needs Sphinx and the `furo` theme:

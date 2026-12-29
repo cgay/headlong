@@ -46,7 +46,7 @@ Dylan Server Pages. It will be a separate project, in a modified form.
 | D2 | Platforms            | Linux (aarch64, x86_64) and macOS. FreeBSD best effort.         |
 | D3 | Concurrency          | Blocking handlers on a worker pool; idle connections in a poller |
 | D4 | Request and response | Passed to handlers explicitly, not through thread variables     |
-| D5 | TLS                  | In the sockets repository, using OpenSSL. As its own library **(proposal, section 3.5)**. |
+| D5 | TLS                  | **Decided:** in the sockets repository, using OpenSSL, as its own library (section 3.5). |
 | D6 | Old API              | Ideas reused, no source compatibility                           |
 | D7 | Server app name      | **Decided, for now:** `headlong` (section 11)                   |
 | D8 | Package              | One Dylan package holding all the libraries, until `toml` splits |
@@ -133,7 +133,8 @@ TLS belongs with sockets, not with HTTP: other protocols can use it, and the har
 descriptors, waiting and deadlines. A new wrapper is needed because Open Dylan's `ssl-network` is
 built on its own `network` library and exports no certificate verification or ALPN functions.
 
-HTTPS depends on this work, but plain HTTP does not.
+**Decided:** the HTTP libraries use `tls-sockets` directly, so programs that use only plain HTTP need
+OpenSSL too. HTTPS is so widely used that separate add-on libraries are not worth it.
 
 | Sockets side                                      | HTTP side                                  |
 |---------------------------------------------------|--------------------------------------------|
@@ -145,8 +146,7 @@ HTTPS depends on this work, but plain HTTP does not.
 A TLS socket is a kind of `<client-socket>`, so HTTP code uses the same send and receive functions
 for both and needs no transport layer of its own.
 
-**Proposal, not yet confirmed:** make it a separate library in the sockets repository, for example
-`tls-sockets`, so that programs that use only plain sockets do not link OpenSSL. This requires:
+It is a separate library in the sockets repository, `tls-sockets`, so that programs that use only plain sockets do not link OpenSSL. This requires:
 
 - Making `<client-socket>` an open class. The send, receive, wait and shutdown generics are
   already open. Opening the class may cost some compiler optimization, so measure it.

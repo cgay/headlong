@@ -366,6 +366,14 @@ Limits
    :keyword body-bytes: The length of a body, after decoding any chunks. The default is :drm:`#f`,
      which means there is no limit.
 
+.. function:: http-limits-head-bytes
+
+   Returns the limit on the size of the start line and header fields together.
+
+   :signature: http-limits-head-bytes *limits* => *nbytes*
+   :parameter limits: An instance of :class:`<http-limits>`.
+   :value nbytes: An :drm:`<integer>`.
+
 .. function:: http-limits-body-bytes
 
    Returns the limit on the length of a body.

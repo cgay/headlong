@@ -3,7 +3,7 @@ Synopsis: Requests, as seen by handlers
 
 
 define sealed class <request> (<object>)
-  constant slot %connection :: <connection>,
+  constant slot %connection :: <exchange>,
     required-init-keyword: connection:;
   constant slot %head :: <request-head>,
     required-init-keyword: head:;
@@ -161,6 +161,15 @@ define function host-without-port (host :: <byte-string>) => (host :: <byte-stri
   end
 end function;
 
+// Return whether the request was sent using TLS.
+define function request-secure? (request :: <request>) => (secure? :: <boolean>)
+  let exchange = request.%connection;
+  select (exchange by instance?)
+    <connection> => exchange.tls?;
+    <http2-exchange> => exchange.%connection.tls?;
+  end
+end function;
+
 define function request-client-address
     (request :: <request>) => (address :: <byte-string>)
   request.%connection.%client-address
@@ -194,6 +203,17 @@ define constant $body-buffer-bytes :: <integer> = 16384;
 define sealed method read-body-bytes
     (request :: <request>)
  => (data :: <byte-vector>, bpos :: <integer>, epos :: <integer>)
+  let exchange = request.%connection;
+  if (instance?(exchange, <connection>))
+    read-http1-body(request, exchange)
+  else
+    read-http2-body(request, exchange)
+  end
+end method;
+
+define function read-http1-body
+    (request :: <request>, conn :: <connection>)
+ => (data :: <byte-vector>, bpos :: <integer>, epos :: <integer>)
   iterate loop ()
     let buffer = body-source(request);
     let data = buffer.buffer-data;
@@ -202,7 +222,6 @@ define sealed method read-body-bytes
     if (request.%body-finished?)
       values(data, bpos, bpos)
     else
-      let conn = request.%connection;
       if (~conn.%input-ok?)
         error(make(<incomplete-body-error>,
                    format-string: "can't read the request body after an earlier error"));
@@ -231,18 +250,25 @@ define sealed method read-body-bytes
       end
     end
   end iterate
-end method;
+end function;
 
 define function body-source (request :: <request>) => (buffer :: <socket-buffer>)
   if (request.%body-buffer-used?)
     request.%body-buffer
   else
-    request.%connection.%socket.socket-input-buffer
+    request.request-input-buffer
   end
 end function;
 
+// Only for HTTP/1.1.
+define inline function request-input-buffer
+    (request :: <request>) => (buffer :: <socket-buffer>)
+  let conn :: <connection> = request.%connection;
+  conn.%socket.socket-input-buffer
+end function;
+
 define function receive-body (request :: <request>) => ()
-  let conn = request.%connection;
+  let conn :: <connection> = request.%connection;
   if (~request.%body-buffer-used?)
     start-body-buffer(request);
   end;
@@ -266,7 +292,7 @@ define constant $continue-response :: <byte-string> = "HTTP/1.1 100 Continue\r\n
 // Start using the body buffer. If there's an incomplete trailer section in the socket's buffer
 // it must be moved, because it has to be all in one place.
 define function start-body-buffer (request :: <request>) => ()
-  let from = request.%connection.%socket.socket-input-buffer;
+  let from = request.request-input-buffer;
   let nbytes = from.unconsumed-bytes;
   let to = request.%body-buffer;
   if (~to | to.buffer-data.size < nbytes)
@@ -300,8 +326,7 @@ define function skip-body (request :: <request>) => (skipped? :: <boolean>)
     if (request.%body-finished?)
       if (request.%body-buffer-used?)
         // There may be part of the next request in the body buffer.
-        exchange-buffers(request.%connection.%socket.socket-input-buffer,
-                         request.%body-buffer);
+        exchange-buffers(request.request-input-buffer, request.%body-buffer);
         request.%body-buffer-used? := #f;
       end;
       #t

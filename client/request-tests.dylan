@@ -17,7 +17,7 @@ end function;
 define test test-request-head ()
   let host = #f;
   let lines = request-lines(method (url, client)
-                              host := copy-sequence(url, start: 7);
+                              host := copy-sequence(url, start: $url-start.size - 10);
                               http-get(concatenate(url, "/a/b?c=d#e"), client: client,
                                        headers: #("Accept", "text/plain", "X-A", ""));
                             end);
@@ -76,7 +76,6 @@ define test test-invalid-requests ()
   check-invalid("Transfer-Encoding header", headers: #("Transfer-Encoding", "chunked"));
   check-invalid("content type with a line end", content-type: "a\r\nb: c");
   check-invalid("timeout of 0", read-timeout: 0);
-  assert-signals(<http-client-error>, http-get("https://127.0.0.1:1"), "https URL is an error");
 end test;
 
 define test test-request-bodies ()
@@ -286,7 +285,8 @@ define test test-redirect-credentials ()
 end test;
 
 // The default client is used if none is given.
-define test test-default-client ()
+// The default client doesn't trust the certificate for the tests.
+define test test-default-client (when: method () ~$tls? end)
   call-with-server
     (method (server)
        add-route(server, "/", hello);

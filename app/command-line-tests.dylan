@@ -110,3 +110,60 @@ define test test-serve-config ()
   assert-true(file-exists?(merge-locators(as(<file-locator>, "access.log"),
                                           test-temp-directory())));
 end test;
+
+// The client gets the certificate for the host that it asks for.
+define test test-serve-with-tls ()
+  let directory = test-temp-directory();
+  write-test-certificates(directory);
+  write-test-file("one/index.html", contents: "one");
+  write-test-file("two/index.html", contents: "two");
+  let file = write-config("[server]\nlog-level = 'error'",
+                          $listener-lines,
+                          "certificate = 'localhost.crt'\nkey = 'localhost.key'",
+                          "[[host]]\nnames = ['other.test']",
+                          "certificate = 'other.crt'\nkey = 'other.key'",
+                          "[[host.directory]]\nurl = '/'\npath = 'one'",
+                          "[[host]]",
+                          "[[host.directory]]\nurl = '/'\npath = 'two'");
+  local method get (port, host, certificate) => (response :: <string>)
+          let context = make(<tls-client-context>,
+                             certificate-authorities: file-locator(directory, certificate));
+          let sock = make(<tcp-client-socket>, address: "127.0.0.1", port: port, timeout: 5);
+          with-socket (sock = start-tls(sock, context, host-name: host),
+                       stream = make(<socket-stream>, socket: sock))
+            write(stream, concatenate("GET / HTTP/1.1\r\nConnection: close\r\nHost: ", host,
+                                      "\r\n\r\n"));
+            force-output(stream);
+            as(<string>, read-to-end(stream))
+          end
+        end;
+  let status
+    = run-headlong(list("--config", file),
+                   wait: method (server)
+                           let port = server.http-server-ports[0];
+                           assert-true(ends-with?(get(port, "other.test", "other.crt"), "one"));
+                           assert-true(ends-with?(get(port, "localhost", "localhost.crt"), "two"));
+                         end);
+  assert-equal(0, status);
+end test;
+
+define test test-http2-option ()
+  let directory = test-temp-directory();
+  write-test-certificates(directory);
+  write-test-file("site/index.html", contents: "x");
+  for (option in #("", "http2 = true", "http2 = false"), expected in #("h2", "h2", "http/1.1"))
+    let file = write-config("[server]\nlog-level = 'error'", option, $listener-lines,
+                            "certificate = 'localhost.crt'\nkey = 'localhost.key'",
+                            "[[host]]\n[[host.directory]]\nurl = '/'\npath = 'site'");
+    run-headlong(list("--config", file),
+                 wait: method (server)
+                         let context = make(<tls-client-context>, verify?: #f,
+                                            protocols: #("h2", "http/1.1"));
+                         let sock = make(<tcp-client-socket>, address: "127.0.0.1",
+                                         port: server.http-server-ports[0], timeout: 5);
+                         with-socket (sock = start-tls(sock, context, host-name: "localhost"))
+                           assert-equal(expected, sock.tls-protocol, "%s", option);
+                         end;
+                       end);
+  end;
+end test;

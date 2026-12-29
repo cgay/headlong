@@ -8,6 +8,7 @@ define library headlong-app
   use logging;
   use strings;
   use system;
+  use tls-sockets;
 
   use http-server;
   use http-shared;
@@ -44,6 +45,8 @@ define module headlong-app-internals
   use standard-io,
     import: { *standard-error*, *standard-output* };
   use strings;
+  use tls-sockets,
+    import: { <tls-error>, <tls-server-context>, add-server-name };
   use toml;
 
   use headlong-app;

@@ -1,8 +1,7 @@
 Conformance
 ===========
 
-Requirements of the HTTP specifications, and the tests that cover them. So far this has only
-those that apply to HTTP/1.1.
+Requirements of the HTTP specifications, and the tests that cover them.
 
 Parsing
 -------
@@ -254,6 +253,60 @@ The tests are in ``http-client-test-suite``.
      - A client should watch for an error response while it sends a body, and stop sending if it gets
        one.
      - ``test-early-error-response``
+   * - RFC 9110, 4.3.4
+     - A client must check that a server's certificate is for the host in the URL, and report it or
+       close the connection if not. It signals an error.
+     - ``test-https-certificates``
+   * - RFC 9112, 9.8
+     - A client must treat a response as incomplete if TLS ends without a closing alert and the
+       response has no length.
+     - ``test-truncated-response``
+
+HTTP/2
+------
+
+For the server, every change is also checked with `h2spec <https://github.com/summerwind/h2spec>`_, which
+``tools/run-h2spec.py`` runs. These are in ``http2-test-suite``, except for those whose names start with
+``test-http2``, which are in ``http-server-test-suite``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 14 56 30
+
+   * - Section
+     - Requirement
+     - Test
+   * - RFC 9113, 3.4
+     - A connection must start with the preface and a SETTINGS frame.
+     - ``test-session-start``, ``test-invalid-session-start``
+   * - RFC 9113, 4 to 6
+     - What isn't allowed in each type of frame, and whether that is an error for a stream or for the
+       connection. Unknown types, flags and settings are ignored.
+     - ``test-connection-errors``, ``test-stream-errors``, ``test-ignored-frames``
+   * - RFC 9113, 4.3
+     - A header block may be divided into any frames, with nothing between them.
+     - ``test-header-blocks``
+   * - RFC 9113, 5.1.2
+     - Streams above the limit must be refused.
+     - ``test-maximum-streams``
+   * - RFC 9113, 5.2 and 6.9
+     - Flow control, in both directions, including a change that makes a window negative.
+     - ``test-receive-windows``, ``test-send-windows``, ``test-http2-large-upload``
+   * - RFC 9113, 6.8
+     - A server that is closing a connection should send GOAWAY, and finish what it accepted.
+     - ``test-close-session``, ``test-http2-stop-server``
+   * - RFC 9113, 8.1.1
+     - A malformed request must be a stream error. That includes a body that doesn't match
+       ``Content-Length``.
+     - ``test-http2-invalid-requests``, ``test-body-length``
+   * - RFC 9113, 8.2 and 8.3
+     - Field names must be lowercase, fields about the connection aren't allowed, several ``Cookie`` fields
+       must be joined, and the rules for pseudo-header fields.
+     - ``test-http2-invalid-requests``, ``test-http2-request``
+   * - RFC 9113, 10.5
+     - Limits on what a client can make the server do, such as with many resets, empty frames or
+       requests for replies.
+     - ``test-maximum-streams``, ``test-header-limits``, ``test-too-many-replies``
 
 Deliberate exceptions
 ---------------------

@@ -80,6 +80,8 @@ define sealed class <poller> (<object>)
   // it's waiting forever.
   slot %next-check :: false-or(<integer>) = #f;
   slot %running? :: <boolean> = #f;
+  // Whether to call %ready with the connections that are idle, whatever their deadlines are.
+  slot %return-idle? :: <boolean> = #f;
 end class;
 
 define constant $maximum-ready :: <integer> = 256;
@@ -131,6 +133,16 @@ define function add-to-poller
   end
 end function;
 
+// Call %ready soon with the connections that are waiting for another request.
+define function return-idle-connections (poller :: <poller>) => ()
+  with-lock (poller.%lock)
+    if (poller.%running?)
+      poller.%return-idle? := #t;
+      poller-wake(poller.%fds);
+    end;
+  end;
+end function;
+
 define function run-poller (poller :: <poller>) => ()
   let failed? = #f;
   iterate loop ()
@@ -180,12 +192,16 @@ define function prepare-to-wait
   let expired = #();
   with-lock (poller.%lock)
     let next-check = poller.%next-check;
-    if (next-check & next-check <= now)
+    let return-idle? = poller.%return-idle?;
+    poller.%return-idle? := #f;
+    if (return-idle? | (next-check & next-check <= now))
       // This takes time in proportion to the number of connections, but isn't done often.
       next-check := #f;
       for (conn in poller.%waiting)
         let deadline = conn.%deadline;
-        if (deadline)
+        if (return-idle? & conn.%phase == #"idle")
+          expired := pair(conn, expired);
+        elseif (deadline)
           if (deadline <= now)
             expired := pair(conn, expired);
           elseif (~next-check | deadline < next-check)

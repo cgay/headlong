@@ -36,6 +36,14 @@ jobs:
       - name: Install dependencies
         run: deft update
 
+      # Ubuntu has it already. The compiler and the linker look in the directories in these variables.
+      - name: Install OpenSSL
+        if: runner.os == 'macOS'
+        run: |
+          brew install openssl@3
+          echo "CPATH=$(brew --prefix openssl@3)/include" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$(brew --prefix openssl@3)/lib" >> "$GITHUB_ENV"
+
       - name: Build everything
         run: deft build --all
 
@@ -57,6 +65,27 @@ jobs:
 
       - name: Run the TOML project's conformance tests
         run: tools/run-toml-test.py _build/toml-test
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      # This is version 2.6.0.
+      - name: Get h2spec
+        uses: actions/checkout@v4
+        with:
+          repository: summerwind/h2spec
+          ref: 70ac2294010887f48b18e2d64f5cccd48421fad1
+          path: _build/h2spec
+
+      - name: Build h2spec
+        run: go build ./cmd/h2spec
+        working-directory: _build/h2spec
+
+      - name: Run h2spec
+        run: tools/run-h2spec.py _build/h2spec/h2spec
 
   docs:
     runs-on: ubuntu-latest

@@ -7,6 +7,7 @@ define library http-client
   use sockets;
   use strings;
   use time;
+  use tls-sockets;
 
   export
     http-client,
@@ -67,6 +68,7 @@ define module http-client-internals
   use threads;
   use time,
     import: { monotonic-nanoseconds };
+  use tls-sockets;
 
   use http-client;
 

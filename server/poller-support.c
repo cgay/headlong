@@ -1,6 +1,11 @@
 /* System calls that the sockets library doesn't have: epoll and kqueue, and attempts to receive or
    send that don't wait. */
 
+/* Open Dylan's compiler flags ask for POSIX only, and then macOS hides MSG_DONTWAIT. */
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
+
 #include <errno.h>
 #include <fcntl.h>
 #include <stddef.h>

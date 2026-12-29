@@ -5,23 +5,76 @@ Synopsis: A server and client for use by the tests
 // when.
 
 
+// If this is true the tests use TLS wherever they can, so that everything is tested both ways.
+define constant $tls? :: <boolean> = environment-variable("HEADLONG_TEST_TLS") = "1";
+
+// Return the name of a file made by write-test-certificates.
+define function certificate-file (name :: <string>) => (file :: <file-locator>)
+  let directory = test-temp-directory();
+  let file = file-locator(directory, name);
+  if (~file-exists?(file))
+    write-test-certificates(directory);
+  end;
+  file
+end function;
+
+// Return a context for a server with the certificate that has the given name.
+define function server-context
+    (#key name :: <string> = "localhost", protocols = #("http/1.1"))
+ => (context :: <tls-server-context>)
+  make(<tls-server-context>,
+       certificate-file: certificate-file(concatenate(name, ".crt")),
+       key-file: certificate-file(concatenate(name, ".key")),
+       protocols: protocols)
+end function;
+
+// Return a context for a client that trusts only the certificate that has the given name.
+define function client-context
+    (#key name :: <string> = "localhost") => (context :: <tls-client-context>)
+  make(<tls-client-context>,
+       certificate-authorities: certificate-file(concatenate(name, ".crt")))
+end function;
+
+// Return a listener on a free port.
+define function free-listener () => (listener :: type-union(<string>, <tls-listener>))
+  if ($tls?)
+    make(<tls-listener>, address: "127.0.0.1:0", context: server-context())
+  else
+    "127.0.0.1:0"
+  end
+end function;
+
+// Maps the ports of servers that use TLS to contexts for connecting to them.
+define constant $tls-ports :: <table> = make(<table>);
+
 // Make a server on a free port, call `add-routes` with it, start it, and call `fn` with its
 // port. `options` are passed to make(<http-server>).
 define function call-with-server
     (add-routes :: <function>, fn :: <function>, #rest options) => (#rest results)
-  let server = apply(make, <http-server>, listeners: #("127.0.0.1:0"), options);
+  let server = apply(make, <http-server>, listeners: list(free-listener()), options);
   add-routes(server);
   start-server(server);
+  let port = server.http-server-ports[0];
+  if ($tls?)
+    $tls-ports[port] := client-context();
+  end;
   block ()
-    fn(server.http-server-ports[0])
+    fn(port)
   cleanup
+    remove-key!($tls-ports, port);
     stop-server(server, timeout: 5);
   end
 end function;
 
-define function connect-to (port :: <integer>) => (sock :: <tcp-client-socket>)
+define function connect-to (port :: <integer>) => (sock :: <client-socket>)
   // The timeout is in case the server doesn't respond when it should.
-  make(<tcp-client-socket>, address: "127.0.0.1", port: port, timeout: 10)
+  let sock = make(<tcp-client-socket>, address: "127.0.0.1", port: port, timeout: 10);
+  let context = element($tls-ports, port, default: #f);
+  if (context)
+    start-tls(sock, context, host-name: "127.0.0.1")
+  else
+    sock
+  end
 end function;
 
 define function lines (#rest lines) => (string :: <string>)

@@ -7,6 +7,7 @@ Files: library
        response
        access-log
        connection
+       http2
        resources
        routes
        forms

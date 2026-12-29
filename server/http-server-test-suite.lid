@@ -12,3 +12,5 @@ Files: test-suite-library
        static-files-tests
        access-log-tests
        server-tests
+       tls-tests
+       http2-tests

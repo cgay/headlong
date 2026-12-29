@@ -3,6 +3,8 @@ Module: dylan-user
 define library http-server-test-suite
   use common-dylan;
   use http-shared;
+  use http-test-certificates;
+  use http2;
   use io;
   use logging;
   use sockets;
@@ -10,6 +12,7 @@ define library http-server-test-suite
   use system;
   use testworks;
   use time;
+  use tls-sockets;
 
   use http-server;
 end library;
@@ -19,14 +22,18 @@ define module http-server-test-suite
     import: { copy-bytes };
   use common-dylan;
   use file-system,
-    import: { create-symbolic-link, with-open-file };
+    import: { create-symbolic-link, file-exists?, with-open-file };
   use format,
     import: { format, format-to-string };
   use http-shared;
+  use http-test-certificates;
+  use http2;
   use locators,
     import: { <file-locator>, file-locator, subdirectory-locator };
   use logging,
     import: { <log>, <stream-log-target>, target-stream };
+  use operating-system,
+    import: { environment-variable };
   use sockets;
   use streams;
   use strings,
@@ -34,6 +41,7 @@ define module http-server-test-suite
   use testworks;
   use threads;
   use time;
+  use tls-sockets;
 
   use http-server;
   use http-server-internals;

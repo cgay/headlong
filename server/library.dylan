@@ -5,12 +5,14 @@ define library http-server
   use collections;
   use common-dylan;
   use http-shared;
+  use http2;
   use io;
   use logging;
   use sockets;
   use strings;
   use system;
   use time;
+  use tls-sockets;
 
   export
     http-server,
@@ -37,6 +39,7 @@ define module http-server
     <http-server-error>,
     start-server,
     stop-server,
+    <tls-listener>,
     wait-for-server,
 
     // Routes
@@ -67,6 +70,7 @@ define module http-server
       request-path,
       request-query,
       request-query-parameters,
+      request-secure?,
       request-target,
     <http-status-error>,
       http-status-error-status,
@@ -116,15 +120,17 @@ define module http-server-internals
   use format,
     import: { format-to-string };
   use http-shared;
+  use http2;
   use locators,
     import: { <file-locator>, <locator> };
   use logging,
-    import: { $error-level, *log*, <log>, log-message };
+    import: { $debug-level, $error-level, *log*, <log>, <log-level>, log-message };
   use sockets;
   use streams;
   use strings;
   use threads;
   use time;
+  use tls-sockets;
 
   use http-server;
 
