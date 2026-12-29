@@ -15,6 +15,7 @@ LIBRARIES = {
     "http-shared": "shared",
     "http-server": "server",
     "http-client": "client",
+    "http2": "http2",
     "toml": "toml",
 }
 DIRECTIVE = re.compile(
