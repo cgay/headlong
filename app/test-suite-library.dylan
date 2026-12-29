@@ -26,7 +26,7 @@ define module headlong-app-test-suite
   use http-shared,
     import: { $status-not-found, $status-ok };
   use locators,
-    import: { <file-locator>, locator-directory, merge-locators };
+    import: { <file-locator>, file-locator, locator-directory, merge-locators };
   use logging,
     import: { $info-level, $warn-level };
   use standard-io,
