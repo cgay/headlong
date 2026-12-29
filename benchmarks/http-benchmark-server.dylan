@@ -1,7 +1,7 @@
 Module: http-benchmark-server
 Synopsis: The server measured by run.py
 
-// Usage: http-benchmark-server [host:port [directory]]
+// Usage: http-benchmark-server [host:port [directory [workers]]]
 //
 // Serves until it's killed. The default is port 8080 of the loopback interface. The files in the
 // directory, if there is one, are served under /files.
@@ -53,7 +53,8 @@ end function;
 define function main () => ()
   let arguments = application-arguments();
   let listener = if (empty?(arguments)) "127.0.0.1:8080" else arguments[0] end;
-  let server = make(<http-server>, listeners: list(listener), maximum-connections: 2000);
+  let server = make(<http-server>, listeners: list(listener), maximum-connections: 2000,
+                    workers: if (arguments.size > 2) string-to-integer(arguments[2]) else 100 end);
   add-route(server, "/plaintext", plaintext);
   add-route(server, "/json", json);
   add-route(server, "/10k", method (request, response)

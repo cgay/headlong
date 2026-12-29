@@ -38,8 +38,12 @@ Servers
    :keyword limits: An instance of ``<http-limits>``, from the :doc:`http-shared`. A request that
      exceeds a limit gets an error response.
    :keyword maximum-connections: The number of connections that may be open at once. Others wait
-     until one is closed. Each open connection uses a thread, even when it is idle. The default
-     is 1000.
+     until one is closed. The default is 1000.
+   :keyword workers: The number of threads that handle requests, at most. They are started when they
+     are needed. A request uses one from when all of its head has arrived until the end of the
+     response, so slow handlers, large request bodies and clients that are slow to receive all keep
+     workers busy. When none is free, requests wait. Idle connections don't use a worker. The
+     default is 100.
    :keyword idle-timeout: How long to keep a connection open when there is no request. The default
      is 60 seconds.
    :keyword head-timeout: How long the client may take to send the whole head of a request, once

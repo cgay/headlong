@@ -1,13 +1,16 @@
 Module: headlong-app-test-suite
 
 
+define constant next-file-number
+  = begin
+      let n = 0; method () n := n + 1 end
+    end;
+
 // Write a configuration file and return its name.
 define function write-config (#rest lines) => (file :: <string>)
-  let file = merge-locators(as(<file-locator>, "server.toml"), test-temp-directory());
-  with-open-file (stream = file, direction: #"output", if-exists: #"replace")
-    write(stream, join(lines, "\n"));
-  end;
-  as(<string>, file)
+  let file = file-locator(test-temp-directory(),
+                          format-to-string("server-%d.toml", next-file-number()));
+  as(<string>, write-test-file(file, contents: join(lines, "\n")))
 end function;
 
 define constant $listener-lines :: <string> = "[[listener]]\naddress = '127.0.0.1'\nport = 0\n";
@@ -15,42 +18,45 @@ define constant $listener-lines :: <string> = "[[listener]]\naddress = '127.0.0.
 define test test-load-config ()
   write-test-file("site/index.html", contents: "x");
   write-test-file("site/start.html", contents: "x");
-  // This is the example in complete-plan.md, except for the directory and "workers", with all the
-  // other keys added.
+  // This is the example in complete-plan.md, except for the directory, with all the other keys
+  // added.
   let config
-    = load-config(write-config("[server]",
-                               "log-level = \"warning\"",
-                               "access-log = \"access.log\"",
-                               "access-log-format = \"common\"",
-                               "[limits]",
-                               "max-connections = 10000",
-                               "request-head-bytes = 65536",
-                               "request-body-bytes = 10485760",
-                               "idle-timeout-seconds = 60",
-                               "head-timeout-seconds = 10",
-                               "body-timeout-seconds = 11",
-                               "response-timeout-seconds = 12",
-                               "[[listener]]",
-                               "address = \"0.0.0.0\"",
-                               "port = 8080",
-                               "[[listener]]",
-                               "address = \"::1\"",
-                               "port = 0",
-                               "[[host]]",
-                               "names = [\"example.com\", \"www.example.com\"]",
-                               "  [[host.directory]]",
-                               "  url = \"/\"",
-                               "  path = \"site\"",
-                               "  index = [\"index.html\"]",
-                               "  listing = false",
-                               "  [[host.directory]]",
-                               "  url = \"/other\"",
-                               "  path = \"site\"",
-                               "  index = [\"start.html\"]",
-                               "  listing = true",
-                               "  hidden-files = true",
-                               "  cache-control = \"no-cache\"",
-                               "[[host]]"));
+    = load-config(write-config(""""
+        [server]
+        workers = 32
+        log-level = "warning"
+        access-log = "access.log"
+        access-log-format = "common"
+        [limits]
+        max-connections = 10000
+        request-head-bytes = 65536
+        request-body-bytes = 10485760
+        idle-timeout-seconds = 60
+        head-timeout-seconds = 10
+        body-timeout-seconds = 11
+        response-timeout-seconds = 12
+        [[listener]]
+        address = "0.0.0.0"
+        port = 8080
+        [[listener]]
+        address = "::1"
+        port = 0
+        [[host]]
+        names = ["example.com", "www.example.com"]
+          [[host.directory]]
+          url = "/"
+          path = "site"
+          index = ["index.html"]
+          listing = false
+          [[host.directory]]
+          url = "/other"
+          path = "site"
+          index = ["start.html"]
+          listing = true
+          hidden-files = true
+          cache-control = "no-cache"
+        [[host]]
+        """"));
   assert-equal(#("0.0.0.0:8080", "[::1]:0"), as(<list>, config.config-listeners));
   assert-equal($warn-level, config.config-log-level);
   assert-true(make-server(config));
@@ -105,6 +111,9 @@ define test test-invalid-config ()
                     list(concatenate($listener-lines, host,
                                      "[server]\naccess-log-format = 'common'"),
                          ":10:1: \"access-log-format\" needs \"access-log\""),
+                    list(concatenate($listener-lines, host, "[server]\nworkers = 0"),
+                         ":10:1: \"workers\" in [server] must be an integer that is at"
+                           " least 1"),
                     list(concatenate($listener-lines, host, "[limits]\nmax-connections = 0"),
                          ":10:1: \"max-connections\" in [limits] must be an integer that is at"
                            " least 1")))
