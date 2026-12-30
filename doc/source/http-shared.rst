@@ -1,5 +1,5 @@
-The http-shared library
-=======================
+http-shared library
+===================
 
 Code shared by the client and server libraries: the HTTP/1.1 parser, and functions for
 parsing the values of header fields, cookies and forms. Most programs need only the

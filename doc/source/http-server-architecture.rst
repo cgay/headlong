@@ -1,5 +1,5 @@
-Architecture of the http-server library
-=======================================
+Server Architecture
+===================
 
 .. current-library:: http-server
 .. current-module:: http-server

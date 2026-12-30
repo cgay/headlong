@@ -1,5 +1,5 @@
-The toml library
-================
+TOML library
+============
 
 A parser for `TOML <https://toml.io>`_ 1.1.0. It doesn't depend on the HTTP libraries.
 

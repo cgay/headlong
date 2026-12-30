@@ -1,5 +1,5 @@
-The http-client library
-=======================
+http-client library
+===================
 
 An HTTP client library.
 

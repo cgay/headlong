@@ -1,5 +1,5 @@
-headlong
-========
+headlong app
+============
 
 A command line HTTP server for files, which can be configured by a TOML file.
 
@@ -8,8 +8,8 @@ A command line HTTP server for files, which can be configured by a TOML file.
    headlong --root /var/www
    headlong --config server.toml
 
-Options
--------
+Command Line
+------------
 
 ``--config``, ``-c`` *file*
   Get the configuration from this file.
@@ -39,8 +39,8 @@ ends it at once.
 The exit status is 1 if there is a problem with the configuration or the server can't be
 started, and 2 if the options are wrong. Messages are written to standard error.
 
-The configuration file
-----------------------
+Configuration File
+------------------
 
 This has every table, but not every key:
 

@@ -1,5 +1,5 @@
-HTTP/2 library
-==============
+HTTP2 library
+=============
 
 .. current-library:: http2
 .. current-module:: http2
