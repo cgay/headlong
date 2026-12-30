@@ -8,6 +8,7 @@ TLS, and HTTP/2, with TLS only.
    :maxdepth: 2
    :caption: Contents:
 
+   headlong
    http-server
    http-client
    using-http2
@@ -15,5 +16,4 @@ TLS, and HTTP/2, with TLS only.
    http2
    conformance
    toml
-   headlong
    http-server-architecture
