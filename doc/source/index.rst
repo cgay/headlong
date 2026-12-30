@@ -9,7 +9,6 @@ TLS, and HTTP/2, with TLS only.
    :caption: Contents:
 
    http-server
-   http-server-architecture
    http-client
    using-http2
    http-shared
@@ -17,3 +16,4 @@ TLS, and HTTP/2, with TLS only.
    conformance
    toml
    headlong
+   http-server-architecture

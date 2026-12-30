@@ -1,5 +1,5 @@
-The http-server library
-=======================
+http-server library
+===================
 
 An HTTP server library.
 
