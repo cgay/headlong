@@ -61,13 +61,13 @@ end test;
 // Even if the application offers another protocol, and the server accepts.
 define test test-https-protocol ()
   with-socket (listener = make(<tcp-server-socket>, address: "127.0.0.1", port: 0))
-    let context = server-context(protocols: #("h2"));
+    let context = server-context(protocols: #("other"));
     let thread = make(<thread>,
                       function: method ()
                                   let sock = accept-client(listener, context);
                                   close(sock);
                                 end);
-    let client-context = make(<tls-client-context>, verify?: #f, protocols: #("h2"));
+    let client-context = make(<tls-client-context>, verify?: #f, protocols: #("other"));
     assert-signals(<http-client-error>,
                    get-with-context(format-to-string("https://127.0.0.1:%d", listener.socket-port),
                                     client-context),

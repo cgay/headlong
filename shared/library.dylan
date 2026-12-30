@@ -168,7 +168,10 @@ define module http-shared
     put-byte,
     put-bytes,
     put-integer,
-    put-string;
+    put-string,
+
+    // Threads
+    wait-with-timeout;
 end module;
 
 // The implementation. Names exported from here are only for use by the test suite.
@@ -182,6 +185,7 @@ define module http-shared-internals
     import: { <bytes> };
   use strings,
     import: { decimal-digit?, starts-with?, string-equal-ic?, strip };
+  use threads;
   use time;
   use uncommon-utils,
     import: { enum-definer };

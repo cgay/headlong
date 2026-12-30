@@ -30,6 +30,7 @@ define module http2
     <http2-error>,
       http2-error-code,
     <http2-stream-error>,
+      http2-stream-refused?,
     $http2-no-error,
     $http2-protocol-error,
     $http2-internal-error,
@@ -44,6 +45,10 @@ define module http2
     $http2-enhance-your-calm,
     $http2-inadequate-security,
     $http2-http-1-1-required,
+
+    // Header fields
+    valid-http2-field?,
+    valid-http2-value?,
 
     // Sessions
     <http2-session>,
@@ -60,11 +65,17 @@ define module http2
     // Streams
     <http2-stream>,
       http2-stream-ended?,
+      http2-stream-fields-received?,
       http2-stream-id,
+      http2-stream-trailers,
+    http2-stream-window,
     expect-stream-bytes,
+    open-stream,
     read-stream,
+    read-stream-fields,
     release-stream,
     reset-stream,
+    stream-bytes-available?,
     write-stream;
 end module;
 
@@ -96,5 +107,7 @@ define module http2-internals
     put-frame-header,
     put-hpack-integer,
     put-huffman,
-    put-uint;
+    put-uint,
+    wake-stream,
+    wake-streams;
 end module;

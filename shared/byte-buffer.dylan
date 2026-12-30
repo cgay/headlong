@@ -4,9 +4,15 @@ Synopsis: Where a message is assembled before it's sent
 
 // A vector of bytes that grows as needed. Each connection reuses one for all its messages.
 define sealed class <byte-buffer> (<object>)
-  slot %bytes :: <byte-vector> = make(<byte-vector>, size: 1024, fill: 0);
+  slot %bytes :: <byte-vector>;
   slot %count :: <integer> = 0;
 end class;
+
+// `size` is how much there is space for at first.
+define method initialize (buffer :: <byte-buffer>, #key size :: <integer> = 1024) => ()
+  next-method();
+  buffer.%bytes := make(<byte-vector>, size: size, fill: 0);
+end method;
 
 define inline function byte-buffer-bytes
     (buffer :: <byte-buffer>) => (bytes :: <byte-vector>)

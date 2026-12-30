@@ -80,10 +80,25 @@ define function check-headers (headers :: <sequence>) => ()
   end;
 end function;
 
-define function has-header? (headers :: <sequence>, name :: <byte-string>) => (has? :: <boolean>)
+define function find-header
+    (headers :: <sequence>, name :: <byte-string>) => (value :: false-or(<byte-string>))
   iterate loop (i :: <integer> = 0)
-    i < headers.size & (string-equal-ic?(headers[i], name) | loop(i + 2))
+    if (i < headers.size)
+      if (string-equal-ic?(headers[i], name)) headers[i + 1] else loop(i + 2) end
+    end
   end
+end function;
+
+define function has-header? (headers :: <sequence>, name :: <byte-string>) => (has? :: <boolean>)
+  find-header(headers, name) & #t
+end function;
+
+// RFC 9110, section 8.6. Methods other than these don't usually have a body. The length of a
+// stream isn't known.
+define function needs-content-length? (request :: <client-request>) => (needs? :: <boolean>)
+  let body = request.%body;
+  ~instance?(body, <stream>)
+    & (~empty?(body) | member?(request.%method, #("POST", "PUT", "PATCH"), test: \=))
 end function;
 
 define function remove-headers
@@ -123,8 +138,7 @@ define function put-request-head
   end;
   if (instance?(body, <stream>))
     put-field("Transfer-Encoding", "chunked");
-  elseif (~empty?(body) | member?(request.%method, #("POST", "PUT", "PATCH"), test: \=))
-    // RFC 9110, section 8.6. Other methods don't usually have a body.
+  elseif (needs-content-length?(request))
     put-field("Content-Length", integer-to-string(body.size));
   end;
   put-string(output, "\r\n");
@@ -236,22 +250,33 @@ define function exchange
  => (response :: <client-response>)
   // If the server closed an idle connection just as the request was sent, the request can be sent
   // again, but only if handling it twice would have the same effect (RFC 9110, section 9.2.2).
-  // The second attempt uses a new connection, so there's never a third.
+  // The second attempt uses a new connection, so there's never a third, except if a server that
+  // uses HTTP/2 says that it ignored the request.
   let retry? = idempotent-method?(request.%method) & ~instance?(request.%body, <stream>);
-  iterate try (new? :: <boolean> = #f)
+  iterate try (new? :: <boolean> = #f, count :: <integer> = 1)
     let conn = get-connection(client, request.%url, timeouts, new?);
     let response
-      = block ()
-          exchange-on-connection(client, conn, request, timeouts)
-        exception (err :: type-union(<connection-reset-error>, <incomplete-response-error>),
-                   test: method (_)
-                           retry? & conn.%reused? & ~conn.%response-started?
-                         end)
-          #f
+      = if (instance?(conn, <http2-exchange>))
+          http2-response(client, conn, request, timeouts,
+                         idempotent-method?(request.%method))
+        else
+          block ()
+            exchange-on-connection(client, conn, request, timeouts)
+          exception (err :: type-union(<connection-reset-error>, <incomplete-response-error>),
+                     test: method (_)
+                             retry? & conn.%reused? & ~conn.%response-started?
+                           end)
+            #f
+          end
         end;
-    response | try(#t)
+    if (~response & count == $maximum-attempts)
+      incomplete-response-error("the server refused the request several times");
+    end;
+    response | try(#t, count + 1)
   end
 end function;
+
+define constant $maximum-attempts :: <integer> = 4;
 
 define function idempotent-method? (name :: <byte-string>) => (idempotent? :: <boolean>)
   member?(name, #("GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE", "QUERY"), test: \=)

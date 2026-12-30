@@ -98,7 +98,8 @@ define test test-idle-timeout ()
      idle-timeout: 0.1);
 end test;
 
-define test test-maximum-connections ()
+// With HTTP/2 the requests share a connection.
+define test test-maximum-connections (when: method () ~$http2? end)
   call-with-server
     (method (server)
        add-route(server, "/", hello);
@@ -172,7 +173,7 @@ define test test-closed-client ()
        close(client);
        // A response that's already being read isn't affected.
        assert-equal("Hello, world!", response.client-response-text);
-       assert-equal(#[0, 0], connection-counts(client, url));
+       wait-for-counts(client, url, #[0, 0]);
        assert-signals(<http-client-error>, http-get(url, client: client),
                       "using a closed client is an error");
        close(client);           // Does nothing.

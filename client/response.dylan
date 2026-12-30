@@ -15,7 +15,8 @@ define sealed class <client-response> (<stream>)
 
   // #f after the connection has been closed or returned to the pool. That happens as soon as the
   // application asks for something after the last piece of the body.
-  slot %connection :: false-or(<client-connection>), required-init-keyword: connection:;
+  slot %connection :: type-union(singleton(#f), <client-connection>, <http2-exchange>),
+    required-init-keyword: connection:;
   // Whether another request can use the connection after the end of the body.
   slot %reusable? :: <boolean>, required-init-keyword: reusable?:;
 
@@ -110,7 +111,10 @@ end function;
 // Return the connection to the pool, if possible, or close it.
 define function finish-with-connection (response :: <client-response>) => ()
   let conn = response.%connection;
-  if (conn)
+  if (instance?(conn, <http2-exchange>))
+    response.%connection := #f;
+    finish-exchange(conn);
+  elseif (conn)
     response.%connection := #f;
     let buffer = conn.%socket.socket-input-buffer;
     // There can't be anything after the response, because there hasn't been another request.
@@ -214,7 +218,11 @@ define function next-piece (response :: <client-response>) => (available? :: <bo
                  | incomplete-response-error("can't read the response after an earlier error");
     let done? = #f;
     block ()
-      find-piece(response, conn);
+      if (instance?(conn, <http2-exchange>))
+        find-http2-piece(response, conn);
+      else
+        find-piece(response, conn);
+      end;
       done? := #t;
     cleanup
       if (~done?)
@@ -367,7 +375,11 @@ define sealed method stream-input-available?
   response.%bpos < response.%epos
     | (~response.%body-finished?
          & response.%connection
-         & wait-for-socket(response.%connection.%socket, timeout: 0))
+         & if (instance?(response.%connection, <http2-exchange>))
+             stream-bytes-available?(response.%connection.%stream)
+           else
+             wait-for-socket(response.%connection.%socket, timeout: 0)
+           end)
 end method;
 
 // If the rest of the body has already been received, the connection can be used again. Don't wait
@@ -376,7 +388,8 @@ end method;
 define sealed method close (response :: <client-response>, #key abort? :: <boolean>) => ()
   if (response.%open?)
     block ()
-      if (~abort? & response.%connection)
+      // With HTTP/2 the server can be told not to send the rest.
+      if (~abort? & instance?(response.%connection, <client-connection>))
         skip-available(response);
       end;
     cleanup

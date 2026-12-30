@@ -2,7 +2,8 @@ Module: http2-internals
 Synopsis: The state of a connection and its streams (RFC 9113, sections 5 and 6)
 
 // This does no input itself. One thread at a time, the reader, passes it what has been received.
-// It calls back when there is a new request, and otherwise only changes the state of streams.
+// In a server it calls back when there is a new request. Otherwise it only changes the state of
+// streams.
 // Other threads, one for each stream, read bodies and send responses, and wait for the reader to
 // change the state if they have to.
 //
@@ -17,9 +18,25 @@ Synopsis: The state of a connection and its streams (RFC 9113, sections 5 and 6)
 // exported functions that can signal errors use call-without-locks.
 
 
-// How much may be received before the application reads it, for a connection and for each stream.
+// How much may be received before the application reads it, at first, for a connection and for
+// each stream.
 define constant $connection-window :: <integer> = 512 * 1024;
 define constant $stream-window :: <integer> = 128 * 1024;
+
+// No more than a window can arrive in each round trip, so if that takes long these are too small
+// for large bodies. See grow-windows. This is the most for a stream, and a connection may have
+// twice as much. It's less in a server, because that may have many clients, and doesn't trust
+// them.
+define constant $client-maximum-window :: <integer> = 4 * 1024 * 1024;
+define constant $server-maximum-window :: <integer> = 1024 * 1024;
+
+// A client doesn't read the response until it has sent the request, but some servers send it
+// while they read the request. If the window became full they would both wait for ever, so while
+// a client is sending, it accepts this much more than the window.
+define constant $early-response-bytes :: <integer> = 4 * 1024 * 1024;
+
+// The most to keep in one buffer.
+define constant $maximum-part :: <integer> = 128 * 1024;
 
 // The windows until something changes them.
 define constant $default-window :: <integer> = 65535;
@@ -38,10 +55,10 @@ define sealed class <http2-session> (<object>)
   // Called with a byte vector and the bounds of what to send. Only one thread calls it at once.
   constant slot %send :: <function>,
     required-init-keyword: send:;
-  // Called by the reader with a new stream, and a vector of alternating names and values, or #f if
-  // the header fields were too large.
-  constant slot %receive-request :: <function>,
-    required-init-keyword: receive-request:;
+  // In a server, called by the reader with a new stream, and a vector of alternating names and
+  // values, or #f if the header fields were too large. In a client this is #f.
+  constant slot %receive-request :: false-or(<function>) = #f,
+    init-keyword: receive-request:;
   constant slot %maximum-streams :: <integer> = 100,
     init-keyword: maximum-streams:;
   constant slot %maximum-head-bytes :: <integer> = 65536,
@@ -51,6 +68,8 @@ define sealed class <http2-session> (<object>)
   slot %preface-received? :: <boolean> = #f;
   slot %settings-received? :: <boolean> = #f;
   constant slot %decoder :: <hpack-decoder> = make(<hpack-decoder>);
+  // See note-change.
+  slot %changed-ids :: type-union(<list>, singleton(#t)) = #();
   // The stream whose header block is being received, or 0, and the block so far.
   slot %block-id :: <integer> = 0;
   slot %block-end-stream? :: <boolean> = #f;
@@ -65,16 +84,20 @@ define sealed class <http2-session> (<object>)
   constant slot %output-block :: <byte-buffer> = make(<byte-buffer>);
 
   constant slot %lock :: <simple-lock> = make(<simple-lock>);
-  // Call release-all on this only after releasing the lock. See %changed in <http-server>.
-  slot %changed :: <notification>;
-  slot %waiting-count :: <integer> = 0;
+  // The streams that threads are waiting for. The list itself is never modified.
+  slot %waiting :: <list> = #();
+  // Notifications of streams that have been released, to use again.
+  slot %free-notifications :: <list> = #();
   // Everything to send except header blocks and data.
   constant slot %control :: <byte-buffer> = make(<byte-buffer>);
   // The streams that at least one side hasn't finished with, by id.
   constant slot %streams :: <table> = make(<table>);
   // Streams that were made and haven't been released by the application.
   slot http2-session-active-count :: <integer> = 0;
+  // The last stream that the client started.
   slot %last-id :: <integer> = 0;
+  // How many streams the other side allows.
+  slot %peer-maximum-streams :: <integer> = 100;
   // Streams that were reset before the other side had finished, so it may have sent more. The most
   // recent replace the oldest.
   constant slot %reset-ids :: <simple-object-vector>
@@ -83,6 +106,8 @@ define sealed class <http2-session> (<object>)
   slot %send-window :: <integer> = $default-window;
   slot %initial-send-window :: <integer> = $default-window;
   slot %receive-window :: <integer> = $connection-window;
+  // What %receive-window is when everything has been read.
+  slot %window-size :: <integer> = $connection-window;
   // How much of the window has been read but not given back.
   slot %credit :: <integer> = 0;
   // If the other side changed the size of the encoder's table, the smallest and the latest.
@@ -96,31 +121,60 @@ define sealed class <http2-session> (<object>)
   slot %failed? :: <boolean> = #f;
 end class;
 
-define method initialize (session :: <http2-session>, #key) => ()
-  next-method();
-  session.%changed := make(<notification>, lock: session.%lock);
-end method;
+define inline function client-side? (session :: <http2-session>) => (client? :: <boolean>)
+  ~session.%receive-request
+end function;
 
 define sealed class <http2-stream> (<object>)
   constant slot %session :: <http2-session>,
     required-init-keyword: session:;
-  constant slot http2-stream-id :: <integer>,
-    required-init-keyword: id:;
+  // In a client this is 0 until the header fields are sent, because streams must be started in
+  // order.
+  slot http2-stream-id :: <integer> = 0,
+    init-keyword: id:;
 
   // The rest are used with the session's lock.
   slot %send-window :: <integer>,
     required-init-keyword: send-window:;
+  // What %send-window was at first.
+  constant slot %first-send-window :: <integer>,
+    required-init-keyword: send-window:;
   slot %receive-window :: <integer> = $stream-window;
   slot %credit :: <integer> = 0;
+  // These are for grow-windows: how much has been read since the last time, and whether the
+  // application had to wait for any of it.
+  slot %window-size :: <integer> = $stream-window;
+  slot %read-count :: <integer> = 0;
+  slot %waited? :: <boolean> = #f;
+  // Made when a thread first waits. Call release-all on this only after releasing the lock. See
+  // %changed in <http-server>.
+  slot %changed :: false-or(<notification>) = #f;
   // Whether each side has sent everything.
   slot %remote-ended? :: <boolean> = #f;
   slot %local-ended? :: <boolean> = #f;
   slot %reset? :: <boolean> = #f;
+  slot %refused? :: <boolean> = #f;
+  // Whether the other side doesn't want the rest of what is being sent. What it sent is still
+  // good.
+  slot %unwanted? :: <boolean> = #f;
+  // These are for clients. The fields of the response are #f if they were too large.
+  slot %head-received? :: <boolean> = #f;
+  slot %fields :: false-or(<sequence>) = #f;
+  slot %interim-count :: <integer> = 0;
+  slot http2-stream-trailers :: <sequence> = #[];
   slot %received-count :: <integer> = 0;
   slot %expected-count :: false-or(<integer>) = #f;
-  // The part of the body that hasn't been read. This and the one that was read last are exchanged.
+  // The parts of the body that haven't been read, oldest first, and their total size. The last is
+  // %incoming, and those before it are in %full, which is made when it's needed. It would be
+  // harder to find memory for one large buffer.
+  slot %full :: false-or(<deque>) = #f;
   slot %incoming :: false-or(<byte-buffer>) = #f;
+  slot %unread-count :: <integer> = 0;
+  // The part that was read last, and one to use again.
   slot %current :: false-or(<byte-buffer>) = #f;
+  slot %spare :: false-or(<byte-buffer>) = #f;
+  // How much of what hasn't been read has already been added to the windows again.
+  slot %early-credit :: <integer> = 0;
 end class;
 
 // Whether the other side has sent everything.
@@ -137,8 +191,15 @@ end function;
 define function start-session (session :: <http2-session>) => ()
   with-lock (session.%lock)
     let control = session.%control;
+    if (session.client-side?)
+      put-string(control, $preface);
+    end;
     put-frame-header(control, 18, $settings-frame, 0, 0);
-    put-setting(control, $maximum-streams-setting, session.%maximum-streams);
+    if (session.client-side?)
+      put-setting(control, $enable-push-setting, 0);
+    else
+      put-setting(control, $maximum-streams-setting, session.%maximum-streams);
+    end;
     put-setting(control, $initial-window-setting, $stream-window);
     put-setting(control, $maximum-header-list-setting, session.%maximum-head-bytes);
     // The setting is only for streams.
@@ -155,7 +216,8 @@ define function close-session (session :: <http2-session>, code :: <integer>) =>
       session.%goaway-sent? := #t;
       session.http2-session-closing? := #t;
       put-frame-header(session.%control, 8, $goaway-frame, 0, 0);
-      put-uint(session.%control, session.%last-id, 4);
+      // The last stream that the other side started. Servers don't start any.
+      put-uint(session.%control, if (session.client-side?) 0 else session.%last-id end, 4);
       put-uint(session.%control, code, 4);
     end;
   end;
@@ -167,7 +229,7 @@ define function end-session-input (session :: <http2-session>) => ()
   with-lock (session.%lock)
     session.%input-ended? := #t;
   end;
-  release-all(session.%changed);
+  wake-streams(session);
 end function;
 
 // Call this when nothing more can be received or sent. Any thread that uses a stream gets an
@@ -177,7 +239,7 @@ define function fail-session (session :: <http2-session>) => ()
     session.%input-ended? := #t;
     session.%failed? := #t;
   end;
-  release-all(session.%changed);
+  wake-streams(session);
 end function;
 
 // Call `fn` and return up to three values. If there is an error, signal it only after `fn` has
@@ -197,9 +259,55 @@ define function call-without-locks (fn :: <function>) => (value1, value2, value3
   values(value1, value2, value3)
 end function;
 
+// Used only by the reader. These are the ids of streams that have changed since
+// process-session-input was called, or #t for all of them. Threads are woken only at the end of
+// that, because the head and the body of a response often arrive together. An id may be there more
+// than once. Looking for it further back would be slow if the other side sent many small frames.
+define function note-change
+    (session :: <http2-session>, id :: type-union(<integer>, singleton(#t))) => ()
+  let changed = session.%changed-ids;
+  if (id == #t)
+    session.%changed-ids := #t;
+  elseif (changed ~== #t & (changed == #() | changed.head ~== id))
+    session.%changed-ids := pair(id, changed);
+  end;
+end function;
+
+define function wake-changed-streams (session :: <http2-session>) => ()
+  let changed = session.%changed-ids;
+  session.%changed-ids := #();
+  if (changed == #t)
+    wake-streams(session);
+  else
+    for (id :: <integer> in changed)
+      wake-stream(session, id);
+    end;
+  end;
+end function;
+
+// Return the streams that threads are waiting for. The lock is needed although the list is never
+// modified. Without it, some processors may show this thread a new pair in the list before what
+// another thread has just stored in that pair.
+define function waiting-streams (session :: <http2-session>) => (streams :: <list>)
+  with-lock (session.%lock)
+    session.%waiting
+  end
+end function;
+
+// Wake the threads that are waiting for any stream. Call this and wake-stream after releasing the
+// lock.
 define function wake-streams (session :: <http2-session>) => ()
-  if (session.%waiting-count > 0)
-    release-all(session.%changed);
+  for (stream :: <http2-stream> in session.waiting-streams)
+    release-all(stream.%changed);
+  end;
+end function;
+
+// Wake only those that are waiting for one stream, because there may be many others.
+define function wake-stream (session :: <http2-session>, id :: <integer>) => ()
+  for (stream :: <http2-stream> in session.waiting-streams)
+    if (stream.http2-stream-id == id)
+      release-all(stream.%changed);
+    end;
   end;
 end function;
 
@@ -208,16 +316,31 @@ end function;
 // Sending
 
 // Whether there is anything for flush-session to send.
-define function session-output-waiting?
+define inline function session-output-waiting?
     (session :: <http2-session>) => (waiting? :: <boolean>)
+  // This doesn't use the lock, so it might not notice what another thread has just added. That
+  // thread sends it.
+  session.%control.byte-buffer-count > 0 & ~session.%failed?
+end function;
+
+// Like session-output-waiting?, but notices everything.
+define function output-waiting? (session :: <http2-session>) => (waiting? :: <boolean>)
   with-lock (session.%lock)
-    session.%control.byte-buffer-count > 0 & ~session.%failed?
+    session-output-waiting?(session)
   end
 end function;
 
 // Send what has been added by the reader and by threads that read bodies, unless another thread is
 // sending. In that case the other thread calls this afterward, so nothing is left behind.
 define function flush-session (session :: <http2-session>) => ()
+  if (session-output-waiting?(session))
+    flush-all(session);
+  end;
+end function;
+
+// Another thread that has something to send leaves it to the one that has the output lock. So call
+// this after releasing that lock.
+define function flush-all (session :: <http2-session>) => ()
   local method flush ()
           block ()
             session.%output.byte-buffer-count := 0;
@@ -229,7 +352,7 @@ define function flush-session (session :: <http2-session>) => ()
             release(session.%output-lock);
           end;
         end;
-  while (session-output-waiting?(session) & wait-for(session.%output-lock, timeout: 0))
+  while (output-waiting?(session) & wait-for(session.%output-lock, timeout: 0))
     call-without-locks(flush);
   end;
 end function;
@@ -260,7 +383,10 @@ end function;
 
 define function stream-error (stream :: <http2-stream>) => (will-never-return :: <bottom>)
   error(make(<http2-stream-error>,
-             format-string: if (stream.%reset?)
+             refused?: stream.%refused?,
+             format-string: if (stream.%refused?)
+                              "the request was refused"
+                            elseif (stream.%reset? | stream.%unwanted?)
                               "the stream was reset"
                             else
                               "the connection was closed"
@@ -288,12 +414,20 @@ define function write-stream
       call-without-locks(method ()
                            write-frames(stream, put-fields, data, bpos, next, last?);
                          end);
-      flush-session(stream.%session);
+      flush-all(stream.%session);
     end;
     if (next < epos)
       loop(next, #f);
     end;
   end;
+end function;
+
+// How much data write-stream could send now without waiting.
+define function http2-stream-window (stream :: <http2-stream>) => (nbytes :: <integer>)
+  let session = stream.%session;
+  with-lock (session.%lock)
+    max(0, min(stream.%send-window, session.%send-window))
+  end
 end function;
 
 // Return how much data can be sent now, up to `wanted`, and take that from the windows. Returns 0
@@ -309,7 +443,7 @@ define function reserve-window
     let deadline = timeout-deadline(timeout);
     with-lock (session.%lock)
       iterate loop ()
-        if (stream.%reset? | session.%failed?)
+        if (stream.unwritable?)
           stream-error(stream);
         end;
         let count = min(wanted, $maximum-write, stream.%send-window, session.%send-window);
@@ -328,6 +462,11 @@ define function reserve-window
   end
 end function;
 
+// The lock must be held.
+define inline function unwritable? (stream :: <http2-stream>) => (unwritable? :: <boolean>)
+  stream.%reset? | stream.%unwanted? | stream.%session.%failed?
+end function;
+
 define function now-milliseconds () => (milliseconds :: <integer>)
   floor/(monotonic-nanoseconds(), 1000000)
 end function;
@@ -335,6 +474,18 @@ end function;
 define function timeout-deadline
     (timeout :: false-or(<real>)) => (deadline :: false-or(<integer>))
   timeout & now-milliseconds() + ceiling(timeout * 1000)
+end function;
+
+// The lock must be held.
+define function find-notification
+    (session :: <http2-session>) => (notification :: <notification>)
+  let free = session.%free-notifications;
+  if (free == #())
+    make(<notification>, lock: session.%lock)
+  else
+    session.%free-notifications := free.tail;
+    free.head
+  end
 end function;
 
 // Wait for the reader to do something. The lock must be held.
@@ -348,13 +499,14 @@ define function wait-for-change
   if (remaining & remaining <= 0)
     error(make(<socket-timeout-error>, format-string: message));
   end;
-  session.%waiting-count := session.%waiting-count + 1;
+  let changed = stream.%changed | (stream.%changed := find-notification(session));
+  session.%waiting := pair(stream, session.%waiting);
   if (remaining)
-    wait-for(session.%changed, timeout: remaining / 1000.0d0);
+    wait-with-timeout(changed, remaining / 1000.0d0);
   else
-    wait-for(session.%changed);
+    wait-for(changed);
   end;
-  session.%waiting-count := session.%waiting-count - 1;
+  session.%waiting := remove(session.%waiting, stream, count: 1);
 end function;
 
 define function write-frames
@@ -363,14 +515,20 @@ define function write-frames
  => ()
   let session = stream.%session;
   let output = session.%output;
-  let id = stream.http2-stream-id;
   with-lock (session.%output-lock)
     output.byte-buffer-count := 0;
     with-lock (session.%lock)
-      if (stream.%reset? | session.%failed?)
+      if (stream.http2-stream-id == 0 & session.http2-session-closing?)
+        stream.%refused? := #t;
+        stream.%reset? := #t;
+      end;
+      if (stream.unwritable?)
         // The other side doesn't know about the data, so another stream can use the window.
         session.%send-window := session.%send-window + (epos - bpos);
         stream-error(stream);
+      end;
+      if (stream.http2-stream-id == 0)
+        number-stream(stream);
       end;
       take-control(session);
       if (put-fields)
@@ -381,6 +539,7 @@ define function write-frames
         forget-if-ended(stream);
       end;
     end;
+    let id = stream.http2-stream-id;
     if (put-fields)
       let encoder = session.%encoder;
       let header-block = session.%output-block;
@@ -396,6 +555,18 @@ define function write-frames
     end;
     send-output(session);
   end;
+end function;
+
+// Give a client's stream the next number. Both locks must be held.
+define function number-stream (stream :: <http2-stream>) => ()
+  let session = stream.%session;
+  let id = if (session.%last-id == 0) 1 else session.%last-id + 2 end;
+  session.%last-id := id;
+  stream.http2-stream-id := id;
+  session.%streams[id] := stream;
+  // The setting may have changed since the stream was made.
+  stream.%send-window
+    := stream.%send-window + session.%initial-send-window - stream.%first-send-window;
 end function;
 
 // Both locks must be held. A larger table than the default isn't worth the memory.
@@ -444,10 +615,12 @@ end function;
 
 // Nobody will read what has been received, so let the other side send that much more.
 define function discard-incoming (stream :: <http2-stream>) => ()
-  let incoming = stream.%incoming;
-  if (incoming)
-    add-credit(stream.%session, incoming.byte-buffer-count);
-    incoming.byte-buffer-count := 0;
+  if (stream.%unread-count > 0)
+    add-credit(stream.%session, stream.%unread-count - stream.%early-credit);
+    stream.%early-credit := 0;
+    stream.%unread-count := 0;
+    stream.%full := #f;
+    stream.%incoming := #f;
   end;
 end function;
 
@@ -463,7 +636,7 @@ end function;
 // Let the other side send this much more on the connection.
 define function add-credit (session :: <http2-session>, count :: <integer>) => ()
   let credit = session.%credit + count;
-  if (credit >= ash($connection-window, -1))
+  if (credit >= ash(session.%window-size, -1))
     put-integer-frame(session.%control, $window-update-frame, 0, credit);
     session.%receive-window := session.%receive-window + credit;
     credit := 0;
@@ -473,7 +646,7 @@ end function;
 
 define function add-stream-credit (stream :: <http2-stream>, count :: <integer>) => ()
   let credit = stream.%credit + count;
-  if (credit >= ash($stream-window, -1) & ~stream.%remote-ended? & ~stream.%reset?)
+  if (credit >= ash(stream.%window-size, -1) & ~stream.%remote-ended? & ~stream.%reset?)
     put-integer-frame(stream.%session.%control, $window-update-frame, stream.http2-stream-id,
                       credit);
     stream.%receive-window := stream.%receive-window + credit;
@@ -482,25 +655,129 @@ define function add-stream-credit (stream :: <http2-stream>, count :: <integer>)
   stream.%credit := credit;
 end function;
 
-// End a stream early, unless both sides have already finished with it. The rest of the body is
-// discarded either way.
-define function reset-stream (stream :: <http2-stream>, code :: <integer>) => ()
-  let session = stream.%session;
-  with-lock (session.%lock)
-    if (~stream.%reset? & ~(stream.%remote-ended? & stream.%local-ended?))
-      abandon-with-reset(stream, code);
-    else
-      discard-incoming(stream);
+// Called when the application has read `count` bytes. If it reads faster than the body arrives,
+// the window may be what limits that, so double it each time that much has been read. If the
+// application is the slower one, a larger window would only use more memory. The lock must be
+// held.
+define function grow-windows (stream :: <http2-stream>, count :: <integer>) => ()
+  stream.%read-count := stream.%read-count + count;
+  let size = stream.%window-size;
+  if (stream.%read-count >= size)
+    let session = stream.%session;
+    let maximum = if (session.client-side?)
+                    $client-maximum-window
+                  else
+                    $server-maximum-window
+                  end;
+    if (stream.%waited? & size < maximum & ~stream.%remote-ended?)
+      let new-size = min(2 * size, maximum);
+      stream.%window-size := new-size;
+      add-stream-credit(stream, new-size - size);
+      let session-size = session.%window-size;
+      if (session-size < 2 * new-size)
+        session.%window-size := 2 * new-size;
+        add-credit(session, 2 * new-size - session-size);
+      end;
     end;
+    stream.%read-count := 0;
+    stream.%waited? := #f;
   end;
 end function;
 
-// Call this once for each stream, when the application won't use it again. Until then it counts
-// toward a limit, even if the other side reset it. Otherwise it could make any amount of work by
-// starting streams and resetting them at once. Returns how many others there are.
-define function release-stream (stream :: <http2-stream>) => (active-count :: <integer>)
+// The largest number that a client may use.
+define constant $maximum-id :: <integer> = ash(1, 31) - 1;
+
+// Make a stream for a request from a client. Returns #f if there can't be any more, either now
+// or, if http2-session-closing? is true, ever.
+define function open-stream
+    (session :: <http2-session>) => (stream :: false-or(<http2-stream>))
+  with-lock (session.%lock)
+    if (session.%last-id + 2 * session.http2-session-active-count >= $maximum-id - 2)
+      session.http2-session-closing? := #t;
+    end;
+    if (~session.http2-session-closing?
+          & ~session.%input-ended?
+          & session.http2-session-active-count < session.%peer-maximum-streams)
+      session.http2-session-active-count := session.http2-session-active-count + 1;
+      make(<http2-stream>, session: session, send-window: session.%initial-send-window)
+    end
+  end
+end function;
+
+// Wait for the header fields of the response, not including those of any interim response. Returns
+// #f if they were too large.
+define function read-stream-fields
+    (stream :: <http2-stream>, #key timeout :: false-or(<real>))
+ => (fields :: false-or(<sequence>))
+  let session = stream.%session;
+  let deadline = timeout-deadline(timeout);
+  local method wait ()
+          with-lock (session.%lock)
+            iterate loop ()
+              if (stream.%head-received?)
+                stream.%fields
+              elseif (stream.%reset? | session.%failed?)
+                stream-error(stream);
+              else
+                wait-for-change(stream, deadline, "the response didn't arrive in time");
+                loop()
+              end
+            end
+          end
+        end;
+  let fields = call-without-locks(wait);
+  flush-session(session);
+  fields
+end function;
+
+// Whether read-stream-fields would return without waiting.
+define function http2-stream-fields-received?
+    (stream :: <http2-stream>) => (received? :: <boolean>)
+  stream.%head-received?
+end function;
+
+// Whether read-stream would return without waiting.
+define function stream-bytes-available?
+    (stream :: <http2-stream>) => (available? :: <boolean>)
+  with-lock (stream.%session.%lock)
+    stream.%unread-count > 0 | stream.%remote-ended? | stream.%reset?
+      | stream.%session.%input-ended?
+  end
+end function;
+
+// End a stream early, unless both sides have already finished with it. The rest of the body is
+// discarded either way.
+define function reset-stream (stream :: <http2-stream>, code :: <integer>) => ()
+  with-lock (stream.%session.%lock)
+    finish(stream, code);
+  end;
+end function;
+
+// The lock must be held.
+define function finish (stream :: <http2-stream>, code :: <integer>) => ()
+  if (stream.http2-stream-id == 0)
+    stream.%reset? := #t;       // The other side doesn't know about it.
+  elseif (~stream.%reset? & ~(stream.%remote-ended? & stream.%local-ended?))
+    abandon-with-reset(stream, code);
+  else
+    discard-incoming(stream);
+  end;
+end function;
+
+// Call this once for each stream, when the application won't use it again. It does what
+// reset-stream does, so call flush-session afterward. Until it's called the stream counts toward
+// a limit, even if the other side reset it. Otherwise the other side could make any amount of
+// work by starting streams and resetting them at once. Returns how many others there are.
+define function release-stream
+    (stream :: <http2-stream>, code :: <integer>) => (active-count :: <integer>)
   let session = stream.%session;
   with-lock (session.%lock)
+    finish(stream, code);
+    if (stream.%changed)
+      // Don't clear the slot, because the reader may be about to use it. If another stream has the
+      // notification by then, the thread waiting for that finds that nothing has changed.
+      session.%free-notifications := pair(stream.%changed, session.%free-notifications);
+    end;
     session.http2-session-active-count := session.http2-session-active-count - 1
   end
 end function;
@@ -518,39 +795,81 @@ end function;
 // is empty only at the end of the body.
 define function read-stream
     (stream :: <http2-stream>, #key timeout :: false-or(<real>))
- => (data :: <byte-vector>, bpos :: <integer>, epos :: <integer>)
-  let buffer = call-without-locks(curry(next-buffer, stream, timeout-deadline(timeout)));
+ => (data :: <byte-vector>, bpos :: <integer>, epos :: <integer>, last? :: <boolean>)
+  let (buffer, last?)
+    = call-without-locks(curry(next-buffer, stream, timeout-deadline(timeout)));
   flush-session(stream.%session);
   if (buffer)
-    values(buffer.byte-buffer-bytes, 0, buffer.byte-buffer-count)
+    values(buffer.byte-buffer-bytes, 0, buffer.byte-buffer-count, last?)
   else
-    values($no-bytes, 0, 0)
+    values($no-bytes, 0, 0, #t)
   end
 end function;
 
-// Return the next part of the body, or #f if it has ended.
+// Make the oldest part that hasn't been read the current one, and return it. There must be one.
+// The lock must be held.
+define function take-oldest-part (stream :: <http2-stream>) => (part :: <byte-buffer>)
+  let old = stream.%current;
+  if (old)
+    old.byte-buffer-count := 0;
+    stream.%spare := old;
+  end;
+  let full = stream.%full;
+  stream.%current := if (full & ~empty?(full))
+                       pop(full)
+                     else
+                       let incoming = stream.%incoming;
+                       stream.%incoming := #f;
+                       incoming
+                     end
+end function;
+
+// Add to the parts that haven't been read. The lock must be held.
+define function add-incoming
+    (stream :: <http2-stream>, data :: <byte-vector>, bpos :: <integer>, epos :: <integer>) => ()
+  let nbytes = epos - bpos;
+  let incoming = stream.%incoming;
+  if (incoming & incoming.byte-buffer-count + nbytes > $maximum-part)
+    push-last(stream.%full | (stream.%full := make(<deque>)), incoming);
+    incoming := #f;
+  end;
+  if (~incoming)
+    // This is often the whole body. If not the buffer grows.
+    incoming := stream.%spare | make(<byte-buffer>, size: nbytes);
+    stream.%spare := #f;
+    stream.%incoming := incoming;
+  end;
+  put-bytes(incoming, data, bpos, epos);
+  stream.%unread-count := stream.%unread-count + nbytes;
+end function;
+
+// Return the next part of the body, or #f if it has ended, and whether that is all of it.
 define function next-buffer
     (stream :: <http2-stream>, deadline :: false-or(<integer>))
- => (buffer :: false-or(<byte-buffer>))
+ => (buffer :: false-or(<byte-buffer>), last? :: <boolean>)
   let session = stream.%session;
   with-lock (session.%lock)
     iterate loop ()
-      let incoming = stream.%incoming;
-      if (stream.%reset? | session.%failed?)
+      if (stream.%reset? | (session.%failed? & ~stream.%remote-ended?))
         stream-error(stream);
-      elseif (incoming & incoming.byte-buffer-count > 0)
-        let next = stream.%current;
-        if (next)
-          next.byte-buffer-count := 0;
-        end;
-        stream.%incoming := next;
-        stream.%current := incoming;
-        add-credit(session, incoming.byte-buffer-count);
-        add-stream-credit(stream, incoming.byte-buffer-count);
-        incoming
+      elseif (stream.%unread-count > 0)
+        let next = take-oldest-part(stream);
+        let count = next.byte-buffer-count;
+        stream.%unread-count := stream.%unread-count - count;
+        let early = min(count, stream.%early-credit);
+        stream.%early-credit := stream.%early-credit - early;
+        let credit = count - early;
+        add-credit(session, credit);
+        add-stream-credit(stream, credit);
+        grow-windows(stream, count);
+        values(next, stream.%remote-ended? & stream.%unread-count == 0)
       elseif (stream.%remote-ended?)
-        #f
+        values(#f, #t)
       else
+        // Waiting for the start doesn't say anything about the window.
+        if (stream.%received-count > 0)
+          stream.%waited? := #t;
+        end;
         wait-for-change(stream, deadline, "the body didn't arrive in time");
         loop()
       end
@@ -570,14 +889,20 @@ define constant $no-bytes :: <byte-vector> = make(<byte-vector>, size: 0);
 define function process-session-input
     (session :: <http2-session>, data :: <byte-vector>, bpos :: <integer>, epos :: <integer>)
  => (next :: <integer>)
-  call-without-locks(curry(process-frames, session, data, bpos, epos))
+  call-without-locks(method ()
+                       block ()
+                         process-frames(session, data, bpos, epos)
+                       cleanup
+                         wake-changed-streams(session);
+                       end
+                     end)
 end function;
 
 define function process-frames
     (session :: <http2-session>, data :: <byte-vector>, bpos :: <integer>, epos :: <integer>)
  => (next :: <integer>)
   iterate loop (pos :: <integer> = bpos)
-    if (~session.%preface-received?)
+    if (~session.%preface-received? & ~session.client-side?)
       let count = min($preface.size, epos - pos);
       for (i :: <integer> from 0 below count)
         if (data[pos + i] ~== as(<integer>, $preface[i]))
@@ -656,12 +981,12 @@ define function process-frame
     $rst-stream-frame =>
       check-id(#t);
       check-size(4);
-      receive-reset(session, id);
+      receive-reset(session, id, get-integer(data, bpos, 4));
     $settings-frame =>
       check-id(#f);
       receive-settings(session, flags, data, bpos, epos);
     $push-promise-frame =>
-      connection-error($http2-protocol-error, "a client can't send PUSH_PROMISE");
+      connection-error($http2-protocol-error, "PUSH_PROMISE isn't allowed");
     $ping-frame =>
       check-id(#f);
       check-size(8);
@@ -676,13 +1001,29 @@ define function process-frame
       if (nbytes < 8)
         check-size(8);
       end;
-      session.http2-session-closing? := #t;
+      receive-goaway(session, get-stream-id(data, bpos));
     $window-update-frame =>
       check-size(4);
       receive-window-update(session, id, get-stream-id(data, bpos));
     otherwise =>
       #f;                       // An extension. These must be ignored.
   end select;
+end function;
+
+// Any streams after `last-id` were ignored, if this is a client.
+define function receive-goaway (session :: <http2-session>, last-id :: <integer>) => ()
+  with-lock (session.%lock)
+    session.http2-session-closing? := #t;
+    if (session.client-side?)
+      let ignored = choose(method (stream) stream.http2-stream-id > last-id end,
+                           as(<list>, session.%streams));
+      for (stream in ignored)
+        stream.%refused? := #t;
+        abandon(stream);
+      end;
+    end;
+  end;
+  note-change(session, #t);
 end function;
 
 // Only the client starts streams, and those have odd numbers.
@@ -734,6 +1075,9 @@ define function receive-data
                     stream.%remote-ended? =>
                       abandon-with-reset(stream, $http2-stream-closed);
                       #t;
+                    session.client-side? & ~stream.%head-received? =>
+                      abandon-with-reset(stream, $http2-protocol-error);
+                      #t;
                     total > stream.%receive-window =>
                       abandon-with-reset(stream, $http2-flow-control-error);
                       #t;
@@ -754,12 +1098,17 @@ define function receive-data
         add-stream-credit(stream, total - count);
       end;
       if (count > 0)
-        let incoming = stream.%incoming | (stream.%incoming := make(<byte-buffer>));
-        put-bytes(incoming, data, bpos, epos);
+        add-incoming(stream, data, bpos, epos);
+        if (session.client-side? & ~stream.%local-ended?
+              & stream.%unread-count <= $early-response-bytes)
+          stream.%early-credit := stream.%early-credit + count;
+          add-credit(session, count);
+          add-stream-credit(stream, count);
+        end;
       end;
     end;
   end;
-  wake-streams(session);
+  note-change(session, id);
 end function;
 
 // Compare how much of the body there is with how much there should be. If it's wrong, reset the
@@ -787,7 +1136,10 @@ define function receive-headers
      bpos :: <integer>, epos :: <integer>)
  => ()
   if (even?(id))
-    connection-error($http2-protocol-error, "a client can't start a stream with an even number");
+    connection-error($http2-protocol-error, "a stream that a client starts has an odd number");
+  end;
+  if (session.client-side?)
+    check-not-idle(session, id);
   end;
   let (bpos, epos) = remove-padding(flags, data, bpos, epos);
   session.%block-valid? := #t;
@@ -836,6 +1188,9 @@ define function receive-header-block
     let stream = with-lock (session.%lock)
                    if (id > session.%last-id)
                      start-stream(session, id)
+                   elseif (session.client-side?)
+                     receive-response-fields(session, id, fields, complete?);
+                     #f
                    else
                      receive-trailers(session, id, fields);
                      #f
@@ -844,7 +1199,7 @@ define function receive-header-block
     if (stream)
       session.%receive-request(stream, complete? & fields);
     else
-      wake-streams(session);
+      note-change(session, id);
     end;
   end;
 end function;
@@ -879,8 +1234,43 @@ define function start-stream
   end
 end function;
 
-// Handle header fields that aren't at the start of a stream. The fields themselves are ignored, as
-// those after a chunked body are. The lock must be held.
+// Handle header fields in a client. The lock must be held.
+define function receive-response-fields
+    (session :: <http2-session>, id :: <integer>, fields :: <sequence>, complete? :: <boolean>)
+ => ()
+  let stream = element(session.%streams, id, default: #f);
+  if (~stream)
+    #f                          // It was reset, and this was already on its way.
+  elseif (stream.%head-received?)
+    receive-trailers(session, id, fields);
+    if (complete? & ~stream.%reset?)
+      stream.http2-stream-trailers := fields;
+    end;
+  else
+    // This must be first.
+    let status = fields.size > 1 & fields[0] = ":status" & fields[1];
+    let interim? = status & status.size == 3 & status[0] == '1';
+    if (interim?)
+      stream.%interim-count := stream.%interim-count + 1;
+    end;
+    if (~session.%block-valid?
+          | (interim?
+               & (session.%block-end-stream? | stream.%interim-count > $maximum-interim-count)))
+      abandon-with-reset(stream, $http2-protocol-error);
+    elseif (~interim?)
+      stream.%head-received? := #t;
+      stream.%fields := complete? & fields;
+      if (session.%block-end-stream?)
+        end-body(stream);
+      end;
+    end;
+  end;
+end function;
+
+define constant $maximum-interim-count :: <integer> = 100;
+
+// Handle header fields that aren't at the start of a stream. A server ignores the fields
+// themselves, as it does those after a chunked body. The lock must be held.
 define function receive-trailers
     (session :: <http2-session>, id :: <integer>, fields :: <sequence>) => ()
   let stream = element(session.%streams, id, default: #f);
@@ -917,21 +1307,33 @@ define function receive-priority
       let stream = element(session.%streams, id, default: #f);
       if (stream)
         abandon-with-reset(stream, code);
+      elseif (~recently-reset?(session, id))
+        // Both sides have finished with it, but this is an error at any time.
+        put-reset(session, id, code);
       end;
     end;
-    wake-streams(session);
+    note-change(session, id);
   end;
 end function;
 
-define function receive-reset (session :: <http2-session>, id :: <integer>) => ()
+define function receive-reset
+    (session :: <http2-session>, id :: <integer>, code :: <integer>) => ()
   check-not-idle(session, id);
   with-lock (session.%lock)
     let stream = element(session.%streams, id, default: #f);
     if (stream)
-      abandon(stream);
+      if (session.client-side? & stream.%remote-ended?)
+        // The whole response arrived before the end of the request (section 8.1).
+        stream.%unwanted? := #t;
+        stream.%local-ended? := #t;
+        forget-if-ended(stream);
+      else
+        stream.%refused? := code == $http2-refused-stream;
+        abandon(stream);
+      end;
     end;
   end;
-  wake-streams(session);
+  note-change(session, id);
 end function;
 
 define function receive-window-update
@@ -961,7 +1363,11 @@ define function receive-window-update
       end;
     end;
   end;
-  wake-streams(session);
+  if (id == 0)
+    note-change(session, #t);
+  else
+    note-change(session, id);
+  end;
 end function;
 
 define function receive-settings
@@ -982,7 +1388,7 @@ define function receive-settings
       end;
       put-frame-header(session.%control, 0, $settings-frame, $ack-flag, 0);
     end;
-    wake-streams(session);
+    note-change(session, #t);
   end;
   session.%settings-received? := #t;
 end function;
@@ -995,9 +1401,11 @@ define function change-setting
       session.%smallest-table-size := min(value, session.%smallest-table-size | value);
       session.%latest-table-size := value;
     $enable-push-setting =>
-      if (value > 1)
+      if (value > if (session.client-side?) 0 else 1 end)
         connection-error($http2-protocol-error, "invalid value for SETTINGS_ENABLE_PUSH");
       end;
+    $maximum-streams-setting =>
+      session.%peer-maximum-streams := value;
     $initial-window-setting =>
       if (value > $maximum-window)
         connection-error($http2-flow-control-error, "SETTINGS_INITIAL_WINDOW_SIZE is too large");

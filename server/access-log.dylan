@@ -97,7 +97,7 @@ define function run-log-writer (log :: <access-log>, report :: <function>) => ()
   iterate loop ()
     let stopping? = with-lock (log.%lock)
                       if (~log.%stopping?)
-                        wait-for(log.%stop-notification, timeout: $log-write-interval);
+                        wait-with-timeout(log.%stop-notification, $log-write-interval);
                       end;
                       log.%stopping?
                     end;

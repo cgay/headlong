@@ -1,8 +1,9 @@
 # The full server
 
-2026-12-24. Routes with variables, forms, static files and an access log have been added since the
-baseline, and the server now uses release 0.1 of the sockets library. The access log was off.
-The machine is the same as for the baseline, and the rates vary just as much.
+2026-12-24. Routes with variables, forms, static files and an access log have been added
+since the baseline, and the server now uses release 0.1 of the sockets library. The
+access log was off. The machine is the same as for the baseline, and the rates vary just
+as much.
 
 * Commit: 967c788
 * Compiler: Open Dylan 2026.2
@@ -56,10 +57,10 @@ The machine is the same as for the baseline, and the rates vary just as much.
 
 ## Comparison with the minimal server
 
-There is no clear difference for the workloads that both have. For those that seemed slower than
-the baseline, this server and the minimal server (commit fdbe78a, also with sockets 0.1) were run
-again in turn, twice each. The columns are the medians of the two sets of runs, in requests per
-second with keep-alive.
+There is no clear difference for the workloads that both have. For those that seemed
+slower than the baseline, this server and the minimal server (commit fdbe78a, also with
+sockets 0.1) were run again in turn, twice each. The columns are the medians of the two
+sets of runs, in requests per second with keep-alive.
 
 | Workload | Connections | Runs in a set | Minimal server | Full server |
 |---|--:|--:|--:|--:|
@@ -68,14 +69,14 @@ second with keep-alive.
 | 10 KB body | 1000 | 5 | 47,018 and 52,514 | 36,745 and 49,078 |
 | 1 MB body | 1000 | 5 | 2,989 and 3,366 | 3,414 and 4,391 |
 
-In one of the three runs above with 1 MB bodies on 1,000 connections, no response was completed in
-the 0.7 seconds that were measured. That didn't happen in the other 10 runs of this server or the 10
-of the minimal server. The cause wasn't investigated, but the baseline describes how Linux runs out
-of memory for sockets with this workload.
+In one of the three runs above with 1 MB bodies on 1,000 connections, no response was
+completed in the 0.7 seconds that were measured. That didn't happen in the other 10 runs
+of this server or the 10 of the minimal server. The cause wasn't investigated, but the
+baseline describes how Linux runs out of memory for sockets with this workload.
 
 ## Files
 
-A 10 KB file takes about 60 µs more CPU time than the same body from memory, and a 1 MB file about
-400 µs more. A file is opened, and its properties found, for every request. The contents are copied
-through the response buffer. Using `sendfile`, and keeping what is known about recently used files,
-would both help.
+A 10 KB file takes about 60 µs more CPU time than the same body from memory, and a 1 MB
+file about 400 µs more. A file is opened, and its properties found, for every request.
+The contents are copied through the response buffer. Using `sendfile`, and keeping what
+is known about recently used files, would both help.

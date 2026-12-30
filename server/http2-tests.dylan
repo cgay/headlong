@@ -192,7 +192,9 @@ define function call-with-http2-port
     (add-routes :: <function>, fn :: <function>, #rest options) => ()
   let context = server-context(protocols: #("h2", "http/1.1"));
   let listener = make(<tls-listener>, address: "127.0.0.1:0", context: context);
-  let server = apply(make, <http-server>, listeners: list(listener), options);
+  // The tests are also run with TLS for everything, so that covers both values of http2-direct?:.
+  let server = apply(make, <http-server>, listeners: list(listener),
+                     concatenate(options, vector(http2-direct?: $tls?)));
   add-routes(server);
   start-server(server);
   block ()
@@ -401,7 +403,8 @@ define test test-http2-concurrent-requests ()
        // A quarter of the workers.
        assert-equal(4, most);
      end,
-     workers: 16);
+     workers: 16,
+     http2-direct?: #f);         // This would run one at a time.
 end test;
 
 define test test-http2-invalid-requests ()
@@ -578,6 +581,69 @@ define test test-http2-continue ()
        send-frame(client, $data, $end-stream, id, "body");
        assert-equal("body", receive-http2-reply(client, id).reply-body);
      end);
+end test;
+
+// Whether a PING that is sent after a slow request gets a reply only when that has finished.
+define function ping-waits-for-slow-request? (direct? :: <boolean>) => (waits? :: <boolean>)
+  let finished? = #f;
+  let waits? = #f;
+  call-with-http2
+    (method (server)
+       add-hello(server);
+       add-route(server, "/slow", method (request, response)
+                                    sleep(1);
+                                    finished? := #t;
+                                    write(response, "done");
+                                  end);
+     end,
+     method (client)
+       http2-reply-to(client, "/hello");
+       let slow = send-request(client, "GET", "/slow", #[]);
+       send-frame(client, $ping, 0, 0, "12345678");
+       receive-frame-of-type(client, $ping);
+       waits? := finished?;
+       assert-equal("done", receive-http2-reply(client, slow).reply-body);
+       assert-equal("Hello, world!", http2-reply-to(client, "/hello").reply-body);
+     end,
+     http2-direct?: direct?);
+  waits?
+end function;
+
+// If the thread that reads also handles requests, nothing is read during a slow one.
+define test test-http2-direct-slow-handler ()
+  assert-false(ping-waits-for-slow-request?(#f), "without http2-direct?: a ping doesn't wait");
+  assert-true(ping-waits-for-slow-request?(#t), "with http2-direct?: a ping waits");
+end test;
+
+// A thread that reads and also has to wait for a larger window lets another thread read.
+// Otherwise the server would never find out about the window. There are more connections than
+// threads that read.
+define test test-http2-direct-windows ()
+  call-with-http2-port
+    (method (server)
+       add-hello(server);
+       add-route(server, "/large",
+                 method (request, response)
+                   send-response(response, make(<byte-string>, size: 100000, fill: 'a'));
+                 end);
+     end,
+     method (port)
+       // An initial window of 5 bytes
+       let settings = concatenate(integer-bytes(4, 2), integer-bytes(5, 4));
+       let clients = map(method (i) connect-with-http2(port, settings: settings) end,
+                         range(from: 0, below: 20));
+       for (path in #("/hello", "/large"), nbytes in #(13, 100000))
+         let ids = map(method (client) send-request(client, "GET", path, #[]) end, clients);
+         sleep(0.1);
+         for (client in clients, id in ids)
+           // Increase the window first, because with 5 bytes at a time this would be slow.
+           send-frame(client, $window-update, 0, id, integer-bytes(100000, 4));
+           assert-equal(nbytes, receive-http2-reply(client, id).reply-body.size);
+         end;
+       end;
+       do(compose(close, client-socket), clients);
+     end,
+     http2-direct?: #t);
 end test;
 
 // Handlers that wait for clients, on every worker, don't stop the server from finding out when

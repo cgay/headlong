@@ -3,6 +3,7 @@ Module: dylan-user
 define library http-client
   use common-dylan;
   use http-shared;
+  use http2;
   use io;
   use sockets;
   use strings;
@@ -62,6 +63,7 @@ define module http-client-internals
     import: { copy-bytes };
   use common-dylan;
   use http-shared;
+  use http2;
   use sockets;
   use streams;
   use strings;

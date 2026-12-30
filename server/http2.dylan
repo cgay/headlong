@@ -6,11 +6,23 @@ Synopsis: Serving requests on connections that use HTTP/2 (RFC 9113)
 // Whenever there is input on a connection, a thread from a separate pool reads it, and gives each
 // request to a worker. That thread never waits for the client or for a worker, so even if all the
 // workers are waiting for clients to accept data, or to send it, they find out when that happens.
+//
+// Giving a request to another thread takes longer than handling it, if there's little to do. So
+// with http2-direct?: the thread that reads handles a request itself if there are no others.
+// Before it sends anything for which it might have to wait, it has another thread continue
+// reading. But nothing is read while the handler does something else that takes long.
 
 
 // The threads that read are only ever busy, not waiting, so there's no use for many more of them
 // than processors.
 define constant $maximum-http2-readers :: <integer> = 16;
+
+// Only this many of them handle requests at once, so that there are always others that read.
+define constant $maximum-direct-count :: <integer> = 8;
+
+// The most to send without having another thread read. If a socket is ready for output, there's
+// space for at least this much.
+define constant $maximum-direct-bytes :: <integer> = 8192;
 
 define constant $maximum-http2-streams :: <integer> = 100;
 
@@ -24,6 +36,12 @@ define sealed class <http2-connection> (<object>)
   slot %session :: <http2-session>;
   constant slot %maximum-running :: <integer>,
     required-init-keyword: maximum-running:;
+
+  // Used only by the reader. This is a request that it may handle itself after the rest of the
+  // input, if there are no more requests.
+  slot %deferred :: false-or(<http2-exchange>) = #f;
+  // The thread that is both the reader and handling a request. Only that thread sets it to #f.
+  slot %direct-thread :: false-or(<thread>) = #f;
 
   // The lock is for the slots below, and for the connection's %phase.
   constant slot %lock :: <simple-lock> = make(<simple-lock>);
@@ -92,12 +110,15 @@ define function run-http2-reader (conn :: <connection>) => ()
                     exception (err :: <error>)
                       values(#"close", err)
                     end;
+  if (err)
+    start-deferred(http2);
+  end;
   select (err by instance?)
     singleton(#f) =>
       if (next == #"wait" & add-to-poller(conn.%server.%poller, conn))
         // Another thread may already be using it.
         next := #f;
-      else
+      elseif (next)
         close-session(session, $http2-no-error);
       end;
     <socket-error> =>
@@ -117,9 +138,10 @@ define function run-http2-reader (conn :: <connection>) => ()
   end;
 end function;
 
-// Read until there is no more input, or the connection should be closed.
+// Read until there is no more input, or the connection should be closed. Returns #f if another
+// thread is reading now.
 define function read-http2
-    (conn :: <connection>, http2 :: <http2-connection>) => (next :: <next-step>)
+    (conn :: <connection>, http2 :: <http2-connection>) => (next :: false-or(<next-step>))
   let session = http2.%session;
   let buffer = conn.%socket.socket-input-buffer;
   iterate loop ()
@@ -127,8 +149,11 @@ define function read-http2
       := process-session-input(session, buffer.buffer-data, buffer.buffer-bpos,
                                buffer.buffer-epos);
     flush-from-reader(conn, session);
-    let idle? = set-http2-deadline(conn, http2);
-    if (idle? & (conn.%server.%stopping? | session.http2-session-closing?))
+    let reading? = run-deferred(http2);
+    let idle? = reading? & set-http2-deadline(conn, http2);
+    if (~reading?)
+      #f
+    elseif (idle? & (conn.%server.%stopping? | session.http2-session-closing?))
       #"close"
     else
       let nbytes = receive-briefly(conn, buffer);
@@ -233,23 +258,90 @@ define function receive-http2-request
                           client-address: conn.%client-address,
                           shard-number: conn.%shard-number);
   exchange.%stream := stream;
+  start-deferred(http2);
   if (prepare-http2-request(exchange, fields))
-    let run? = with-lock (http2.%lock)
-                 if (http2.%running-count < http2.%maximum-running)
-                   http2.%running-count := http2.%running-count + 1;
-                   #t
-                 else
-                   push-last(http2.%pending, exchange);
-                   #f
-                 end
-               end;
-    if (run?)
+    let (run?, only?) = with-lock (http2.%lock)
+                          let count = http2.%running-count;
+                          if (count < http2.%maximum-running)
+                            http2.%running-count := count + 1;
+                            values(#t, count == 0)
+                          else
+                            push-last(http2.%pending, exchange);
+                            values(#f, #f)
+                          end
+                        end;
+    if (only? & conn.%server.%http2-direct? & stream.http2-stream-ended?)
+      http2.%deferred := exchange;
+    elseif (run?)
       start-http2-exchange(exchange);
     end;
   else
     // This is how to respond to a request that isn't valid HTTP/2 (section 8.1.1).
-    reset-stream(stream, $http2-protocol-error);
-    release-exchange(exchange, #f);
+    release-exchange(exchange, $http2-protocol-error, #f);
+  end;
+end function;
+
+// Give a worker the request that the reader would have handled.
+define function start-deferred (http2 :: <http2-connection>) => ()
+  let exchange = http2.%deferred;
+  if (exchange)
+    http2.%deferred := #f;
+    start-http2-exchange(exchange);
+  end;
+end function;
+
+// Handle the request that was deferred, if there is one. Returns whether the caller should
+// continue to read.
+define function run-deferred (http2 :: <http2-connection>) => (reading? :: <boolean>)
+  let exchange = http2.%deferred;
+  let pool = http2.%connection.%server.%http2-readers;
+  if (~exchange)
+    #t
+  elseif (with-lock (pool.%lock)
+            pool.%direct-count < $maximum-direct-count
+              & (pool.%direct-count := pool.%direct-count + 1)
+          end)
+    http2.%deferred := #f;
+    http2.%direct-thread := current-thread();
+    run-http2-exchange(exchange);
+    // This doesn't look at the exchange, because another thread may be using it.
+    let reading? = reading-directly?(http2);
+    if (reading?)
+      http2.%direct-thread := #f;
+      // For example, the stream may have been reset.
+      flush-from-reader(http2.%connection, http2.%session);
+    end;
+    with-lock (pool.%lock)
+      pool.%direct-count := pool.%direct-count - 1;
+    end;
+    reading?
+  else
+    start-deferred(http2);
+    #t
+  end
+end function;
+
+// Whether this thread is handling a request, and nothing is read until it has finished.
+define inline function reading-directly? (http2 :: <http2-connection>) => (_ :: <boolean>)
+  let thread = http2.%direct-thread;
+  thread & thread == current-thread()
+end function;
+
+// Call this before sending something. If that might have to wait, for example for the client to
+// extend the window, have another thread read, because otherwise this one wouldn't find out.
+define function prepare-to-send (exchange :: <http2-exchange>, nbytes :: <integer>) => ()
+  let conn = exchange.%connection;
+  let http2 = conn.%http2;
+  if (reading-directly?(http2)
+        & (nbytes > $maximum-direct-bytes
+             | nbytes > http2-stream-window(exchange.%stream)
+             | begin
+                 let (_, ready?) = wait-for-socket(conn.%socket.socket-descriptor,
+                                                   input?: #f, output?: #t, timeout: 0);
+                 ~ready?
+               end))
+    http2.%direct-thread := #f;
+    continue-http2(conn);
   end;
 end function;
 
@@ -258,19 +350,21 @@ define function start-http2-exchange (exchange :: <http2-exchange>) => ()
     add-work(exchange.%server.%workers, exchange);
   exception (err :: <error>)
     report-error(exchange.%server, "error starting a thread: %s", error-message(err));
-    reset-stream(exchange.%stream, $http2-refused-stream);
-    release-exchange(exchange, #t);
+    release-exchange(exchange, $http2-refused-stream, #t);
   end;
 end function;
 
-// Finish with an exchange. `running?` is whether it was counted as running. If so, start the next.
-define function release-exchange (exchange :: <http2-exchange>, running? :: <boolean>) => ()
+// Finish with an exchange. If it isn't complete, `code` is why. `running?` is whether it was
+// counted as running. If so, start the next. This doesn't send anything, because the reader calls
+// it too.
+define function release-exchange
+    (exchange :: <http2-exchange>, code :: <integer>, running? :: <boolean>) => ()
   let conn = exchange.%connection;
   let http2 :: <http2-connection> = conn.%http2;
   let next = #f;
   let close? = #f;
   with-lock (http2.%lock)
-    if (release-stream(exchange.%stream) == 0)
+    if (release-stream(exchange.%stream, code) == 0)
       conn.%phase := #"idle";
       http2.%last-activity := monotonic-milliseconds();
       close? := close-now?(http2);
@@ -294,8 +388,10 @@ define function release-exchange (exchange :: <http2-exchange>, running? :: <boo
   end;
 end function;
 
-// The function that workers call.
+// Workers call this, and run-deferred.
 define function run-http2-exchange (exchange :: <http2-exchange>) => ()
+  let http2 = exchange.%connection.%http2;
+  let session = http2.%session;
   block ()
     let request = exchange.%request;
     let response = exchange.%response;
@@ -314,15 +410,17 @@ define function run-http2-exchange (exchange :: <http2-exchange>) => ()
       recover-from-http2-error(exchange, err);
     end;
     log-request(exchange);
-    // If the handler didn't read all of the body, the client needn't send the rest (section 8.1).
-    reset-stream(exchange.%stream, $http2-no-error);
-    flush-session(exchange.%connection.%http2.%session);
   exception (<socket-error>)
     #f                          // The client has gone away.
   exception (err :: <error>)
     report-error(exchange.%server, "error serving a request: %s", error-message(err));
   end;
-  release-exchange(exchange, #t);
+  // If the handler didn't read all of the body, the client needn't send the rest (section 8.1).
+  release-exchange(exchange, $http2-no-error, #t);
+  // Another thread may be using the exchange now. The reader sends this itself.
+  if (~reading-directly?(http2))
+    flush-quietly(session);
+  end;
 end function;
 
 define function recover-from-http2-error
@@ -349,10 +447,6 @@ define function recover-from-http2-error
                  if (exchange.%output-ok?) $http2-internal-error else $http2-cancel end);
   end;
 end function;
-
-// These would say how the message is sent, which isn't allowed (section 8.2.2).
-define constant $connection-fields :: <simple-object-vector>
-  = vector("connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade");
 
 // Set up the request, which includes parsing the same head as HTTP/1.1 would have, so that the
 // same checks and limits apply. Returns #f if it isn't valid HTTP/2.
@@ -428,9 +522,7 @@ define function put-http1-head
     end,
     method check-field (name :: <byte-string>, value :: <byte-string>, invalid :: <function>)
       regular? := #t;
-      if (~valid-header-name?(name)
-            | any?(method (char) char >= 'A' & char <= 'Z' end, name)
-            | member?(name, $connection-fields, test: \=)
+      if (~valid-http2-field?(name, value)
             | (name = "te" & ~string-equal-ic?(value, "trailers")))
         invalid();
       end;
@@ -450,10 +542,10 @@ define function put-http1-head
     for (i :: <integer> from 0 below fields.size by 2)
       let name :: <byte-string> = fields[i];
       let value :: <byte-string> = fields[i + 1];
-      if (~valid-header-value?(value) | edge-blank?(value))
-        invalid();
-      end;
       if (~empty?(name) & name[0] == ':')
+        if (~valid-http2-value?(value))
+          invalid();
+        end;
         check-pseudo-field(name, value, invalid);
       else
         check-field(name, value, invalid);
@@ -496,13 +588,6 @@ define function put-http1-head
     put-string(text, "\r\n");
     #t
   end
-end function;
-
-define function edge-blank? (value :: <byte-string>) => (blank? :: <boolean>)
-  local method blank? (char)
-          char == ' ' | char == '\t'
-        end;
-  ~empty?(value) & (blank?(value.first) | blank?(value.last))
 end function;
 
 define constant $no-bytes :: <byte-vector> = make(<byte-vector>, size: 0);
@@ -557,6 +642,7 @@ define function send-http2
      bpos :: <integer>, epos :: <integer>, end? :: <boolean>)
  => ()
   exchange.%output-ok? := #f;
+  prepare-to-send(exchange, epos - bpos);
   write-stream(exchange.%stream, put-fields, data, bpos, epos, end?,
                timeout: exchange.%server.%response-timeout);
   exchange.%output-ok? := #t;

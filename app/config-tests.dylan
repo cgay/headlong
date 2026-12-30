@@ -28,6 +28,7 @@ define test test-load-config ()
         access-log = "access.log"
         access-log-format = "common"
         http2 = false
+        http2-direct = true
         [limits]
         max-connections = 10000
         request-head-bytes = 65536
@@ -128,6 +129,8 @@ define test test-invalid-config ()
                     list(concatenate($listener-lines, host,
                                      "[server]\naccess-log-format = 'common'"),
                          ":10:1: \"access-log-format\" needs \"access-log\""),
+                    list(concatenate($listener-lines, host, "[server]\nhttp2-direct = 1"),
+                         ":10:1: \"http2-direct\" in [server] must be true or false"),
                     list(concatenate($listener-lines, host, "[server]\nworkers = 0"),
                          ":10:1: \"workers\" in [server] must be an integer that is at"
                            " least 1"),

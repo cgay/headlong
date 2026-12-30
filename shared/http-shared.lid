@@ -15,3 +15,4 @@ Files: library
        header-values
        cookies
        forms
+       waiting
