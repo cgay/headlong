@@ -6,9 +6,9 @@
     "keywords": [ "http", "network", "web" ],
     "dependencies": [
         "command-line-parser@3.1.1",
-        "sockets@0.2",
+        "sockets@0.2.1",
         "strings@1.2",
-        "time@0.3",
+        "time@0.3.1",
         "uncommon-dylan@1.0"
     ],
     "dev-dependencies": [
